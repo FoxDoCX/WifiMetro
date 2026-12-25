@@ -319,4 +319,6 @@
     <string name="pref_oem_autostart">Автозапуск (Xiaomi / HyperOS)</string>
     <string name="pref_oem_autostart_summary">Откройте настройки производителя, чтобы WifiMetro мог стартовать после перезагрузки</string>
     <string name="captive_fix_adb">Без root? Один раз с ПК:\nadb shell pm grant pw.thedrhax.mosmetro android.permission.WRITE_SECURE_SETTINGS</string>
+    <string name="delay_min_label">Минимум %1$d мс</string>
+    <string name="delay_max_label">Максимум %1$d мс</string>
 </resources>

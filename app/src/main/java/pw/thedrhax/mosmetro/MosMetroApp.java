@@ -50,6 +50,18 @@ public class MosMetroApp extends MultiDexApplication {
     @Override
     public void onCreate() {
         super.onCreate();
+        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        if (previous != null) {
+            Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+                try (java.io.PrintWriter out = new java.io.PrintWriter(openFileOutput("crash.txt", MODE_PRIVATE))) {
+                    CrashReport.write(out, error);
+                } catch (Throwable ignored) {
+                    // Reporting must never prevent Android from handling the original crash.
+                } finally {
+                    previous.uncaughtException(thread, error);
+                }
+            });
+        }
 
         try {
             Logger.configure(this);

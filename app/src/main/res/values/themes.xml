@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppBaseTheme.Dark" parent="Theme.AppCompat">
+    <style name="WifiMetroTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="m3Panel">@color/bgCard</item>
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:windowBackground">@color/bgSecondary</item>
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="actionBarStyle">@style/ActionBarGreen</item>
+        <item name="android:buttonStyle">@style/WifiMetroButton</item>
+        <item name="buttonStyle">@style/WifiMetroButton</item>
+        <item name="android:textColorPrimary">@color/textPrimary</item>
+        <item name="android:textColorSecondary">@color/textSecondary</item>
+        <item name="preferenceTheme">@style/WifiMetroPreferenceTheme</item>
+    </style>
+
+    <style name="WifiMetroTheme.Dark" parent="Theme.AppCompat">
         <item name="m3Panel">@color/bgSurfaceDarkTheme</item>
         <item name="colorPrimary">@color/colorPrimaryDarkTheme</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDarkDarkTheme</item>
@@ -16,7 +32,7 @@
         <item name="preferenceTheme">@style/WifiMetroPreferenceTheme</item>
     </style>
 
-    <style name="AppBaseTheme.Dialog" parent="Theme.AppCompat.Light.Dialog">
+    <style name="WifiMetroTheme.Dialog" parent="Theme.AppCompat.Light.Dialog">
         <item name="m3Panel">@color/bgCard</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorAccent">@color/colorAccent</item>
@@ -25,7 +41,7 @@
         <item name="buttonStyle">@style/WifiMetroButton</item>
     </style>
 
-    <style name="AppBaseTheme.Dark.Dialog" parent="Theme.AppCompat.Dialog">
+    <style name="WifiMetroTheme.Dark.Dialog" parent="Theme.AppCompat.Dialog">
         <item name="m3Panel">@color/bgSurfaceDarkTheme</item>
         <item name="colorPrimary">@color/colorPrimaryDarkTheme</item>
         <item name="colorAccent">@color/colorAccentDarkTheme</item>

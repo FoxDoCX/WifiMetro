@@ -30,13 +30,13 @@ public final class ThemeUtils {
 
     /** Must be called before {@code super.onCreate()}. */
     public static void apply(@NonNull Activity activity) {
-        activity.setTheme(isDark(activity) ? R.style.AppBaseTheme_Dark : R.style.AppBaseTheme);
+        activity.setTheme(isDark(activity) ? R.style.WifiMetroTheme_Dark : R.style.WifiMetroTheme);
     }
 
     public static void applyDialog(@NonNull Activity activity) {
         activity.setTheme(isDark(activity)
-                ? R.style.AppBaseTheme_Dark_Dialog
-                : R.style.AppBaseTheme_Dialog);
+                ? R.style.WifiMetroTheme_Dark_Dialog
+                : R.style.WifiMetroTheme_Dialog);
     }
 
     public static boolean toggle(@NonNull Activity activity) {

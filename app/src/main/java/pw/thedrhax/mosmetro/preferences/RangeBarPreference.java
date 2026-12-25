@@ -29,7 +29,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceManager;
 
-import com.edmodo.rangebar.RangeBar;
+import android.widget.SeekBar;
 
 import pw.thedrhax.mosmetro.R;
 import pw.thedrhax.util.Util;
@@ -77,24 +77,37 @@ public class RangeBarPreference extends Preference {
 
         final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(getContext());
         final View view = View.inflate(getContext(), R.layout.rangebar_preference, null);
-        final RangeBar rangebar = view.findViewById(R.id.rangebar);
-        final TextView rangetext = view.findViewById(R.id.rangetext);
+        SeekBar lower = view.findViewById(R.id.delay_min);
+        SeekBar upper = view.findViewById(R.id.delay_max);
+        TextView lowLabel = view.findViewById(R.id.delay_min_label);
+        TextView highLabel = view.findViewById(R.id.delay_max_label);
+        lower.setMax((max - min) / step);
+        upper.setMax(lower.getMax());
+        lower.setProgress((Util.getIntPreference(getContext(), key_min, defaultMin) - min) / step);
+        upper.setProgress(Math.max(lower.getProgress(),
+                (Util.getIntPreference(getContext(), key_max, defaultMax) - min) / step));
 
-        rangebar.setTickCount((max - min) / step + 1);
-        rangebar.setOnRangeBarChangeListener((rangeBar, left, right) ->
-                rangetext.setText("" + (left * step + min) + " - " + (right * step + min)));
-
-        int current_min = Math.max(min, Util.getIntPreference(getContext(), key_min, defaultMin));
-        int current_max = Math.min(max, Util.getIntPreference(getContext(), key_max, defaultMax));
-
-        rangebar.setThumbIndices((current_min - min) / step, (current_max - min) / step);
+        SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int index, boolean user) {
+                if (lower.getProgress() > upper.getProgress()) {
+                    (bar == lower ? upper : lower).setProgress(index);
+                }
+                lowLabel.setText(getContext().getString(R.string.delay_min_label, lower.getProgress() * step + min));
+                highLabel.setText(getContext().getString(R.string.delay_max_label, upper.getProgress() * step + min));
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        };
+        lower.setOnSeekBarChangeListener(listener);
+        upper.setOnSeekBarChangeListener(listener);
+        listener.onProgressChanged(lower, lower.getProgress(), false);
 
         new AlertDialog.Builder(getContext())
                 .setTitle(getTitle())
                 .setView(view)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> settings.edit()
-                        .putInt(key_min, rangebar.getLeftIndex() * step + min)
-                        .putInt(key_max, rangebar.getRightIndex() * step + min)
+                        .putInt(key_min, lower.getProgress() * step + min)
+                        .putInt(key_max, upper.getProgress() * step + min)
                         .apply())
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
