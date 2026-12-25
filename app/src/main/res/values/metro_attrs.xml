@@ -1,0 +1,6 @@
+<resources>
+    <attr name="m3Panel" format="color"/>
+    <declare-styleable name="MetroInput">
+        <attr name="android:inputType" />
+    </declare-styleable>
+</resources>

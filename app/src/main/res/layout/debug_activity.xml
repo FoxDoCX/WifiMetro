@@ -1,30 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/bgSecondary"
-    android:padding="12dp">
+    android:background="?android:attr/windowBackground"
+    android:padding="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:background="@drawable/bg_card"
+        android:background="@drawable/m3_panel"
         android:padding="8dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:id="@+id/connection_heading"
+            android:accessibilityLiveRegion="polite"
             android:text="@string/log"
-            android:textColor="@color/colorPrimaryDark"
-            android:textStyle="bold"
-            android:textSize="14sp"
+            android:textColor="?android:attr/textColorPrimary"
+            app:drawableStartCompat="@drawable/ic_launcher" android:drawablePadding="12dp" android:gravity="center_vertical" android:fontFamily="sans-serif-medium" android:paddingTop="8dp"
+            android:textSize="18sp"
             android:paddingLeft="8dp"
             android:paddingRight="8dp"
-            android:paddingBottom="4dp" />
+            android:paddingBottom="12dp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/text_messages"
@@ -34,16 +36,16 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:scrollbars="vertical"
-            android:background="@color/bgPrimary" />
+            android:background="@android:color/transparent" />
     </LinearLayout>
 
     <CheckBox
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="@string/show_debug_log"
-        android:textColor="@color/textSecondary"
-        android:layout_marginTop="10dp"
-        android:layout_marginBottom="10dp"
+        android:textColor="?android:attr/textColorSecondary"
+        android:minHeight="48dp" android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
         android:onClick="show_debug_log" />
 
     <Button
@@ -52,12 +54,12 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:minHeight="48dp"
-        android:maxHeight="56dp"
+        android:paddingVertical="12dp" android:fontFamily="sans-serif-medium"
         android:onClick="button_connect"
         android:text="@string/retry"
         android:background="@drawable/bg_button_primary"
         android:textColor="@color/textOnPrimary"
         android:textAllCaps="false"
-        android:textSize="16sp" />
+        android:textSize="17sp" />
 
 </LinearLayout>

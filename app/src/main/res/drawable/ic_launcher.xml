@@ -1,38 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Soft green circle -->
-    <path
-        android:fillColor="#1B8A4A"
-        android:pathData="M54,54m-46,0a46,46 0,1 1,92 0a46,46 0,1 1,-92 0" />
-    <!-- Inner highlight -->
-    <path
-        android:fillColor="#2EBF6A"
-        android:fillAlpha="0.35"
-        android:pathData="M54,30m-18,0a18,18 0,1 1,36 0a18,18 0,1 1,-36 0" />
-    <!-- Wi-Fi arcs (white) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,72c2.8,0 5,2.2 5,5s-2.2,5 -5,5 -5,-2.2 -5,-5 2.2,-5 5,-5z" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M40,62c7.7,-7.7 20.3,-7.7 28,0" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M33,55c11.6,-11.6 30.4,-11.6 42,0" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M26,48c15.5,-15.5 40.5,-15.5 56,0" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="40dp" android:height="40dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#0E1D2D" android:pathData="M24,0 H76 Q100,0 100,24 V76 Q100,100 76,100 H24 Q0,100 0,76 V24 Q0,0 24,0 Z"/>
+    <group android:pivotX="50" android:pivotY="50" android:scaleX=".78" android:scaleY=".78">
+        <path android:fillColor="#52E8C3" android:pathData="M10,23 Q50,-11 90,23 L83,31 Q50,3 17,31 Z M23,36 Q50,13 77,36 L70,44 Q50,27 30,44 Z"/>
+        <path android:fillColor="#F4FAFF" android:pathData="M24,54 Q24,42 50,42 Q76,42 76,54 L76,74 Q76,81 68,83 L78,94 L65,94 L56,84 L44,84 L35,94 L22,94 L32,83 Q24,81 24,74 Z"/>
+        <path android:fillColor="#0E1D2D" android:pathData="M32,55 Q32,51 36,51 L64,51 Q68,51 68,55 L68,61 Q68,65 64,65 L36,65 Q32,65 32,61 Z M32,74 C32,68 41,68 41,74 C41,80 32,80 32,74 Z M59,74 C59,68 68,68 68,74 C68,80 59,80 59,74 Z"/>
+    </group>
 </vector>

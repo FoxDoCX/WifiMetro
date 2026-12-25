@@ -1,0 +1,171 @@
+package pw.thedrhax.mosmetro.activities.fragments
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.preference.Preference
+import androidx.recyclerview.widget.RecyclerView
+import pw.thedrhax.mosmetro.R
+import pw.thedrhax.util.ConnectionHistory
+import pw.thedrhax.util.ThemeUtils
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.function.IntConsumer
+
+object MetroUi {
+    private class Palette(val c: Context) {
+        val dark = ThemeUtils.isDark(c)
+        val ink = c.getColor(if (dark) R.color.textPrimaryDarkTheme else R.color.textPrimary)
+        val muted = c.getColor(if (dark) R.color.textSecondaryDarkTheme else R.color.textSecondary)
+        val accent = c.getColor(if (dark) R.color.colorAccentDarkTheme else R.color.colorAccent)
+        val surface = c.getColor(if (dark) R.color.bgSurfaceDarkTheme else R.color.bgSurface)
+        val selection = if (dark) 0xff153C38.toInt() else c.getColor(R.color.colorAccentSoft)
+        fun dp(n: Int) = (n*c.resources.displayMetrics.density).toInt()
+        fun shape(color: Int, radius: Int = 14) = GradientDrawable().apply {
+            cornerRadius = dp(radius).toFloat()
+            setColor(color)
+        }
+    }
+
+    @JvmStatic fun style(f: NestedFragment) {
+        val list = f.listView
+        val p = Palette(list.context)
+        f.setDivider(null)
+        list.setPadding(p.dp(16), p.dp(4), p.dp(16), p.dp(16))
+        list.clipToPadding = false
+        list.addOnChildAttachStateChangeListener(object: RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewDetachedFromWindow(v: View) {}
+            override fun onChildViewAttachedToWindow(v: View) {
+                val title = v.findViewById<TextView>(android.R.id.title) ?: return
+                val lp = v.layoutParams as RecyclerView.LayoutParams
+                lp.bottomMargin = p.dp(8)
+                if (v.isClickable || v.isFocusable || v.findViewById<TextView>(android.R.id.summary)?.visibility == View.VISIBLE) {
+                    v.background = RippleDrawable(ColorStateList.valueOf(0x3025bba4), p.shape(p.surface), null)
+                    title.setTextColor(p.ink)
+                    title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    title.textSize = 16f
+                    v.findViewById<TextView>(android.R.id.summary)?.setTextColor(p.muted)
+                } else if (v.isEnabled) title.setTextColor(p.accent)
+            }
+        })
+    }
+
+    @JvmStatic fun wrap(f: SettingsFragment, content: View, initial: Int, save: IntConsumer): View {
+        val c = content.context
+        val p = Palette(c)
+        val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(content, LinearLayout.LayoutParams(-1,0,1f))
+        val stats = ScrollView(c)
+        root.addView(stats, LinearLayout.LayoutParams(-1,0,1f))
+        val nav = LinearLayout(c).apply {
+            setBackgroundColor(p.surface)
+            setPadding(p.dp(8),p.dp(8),p.dp(8),p.dp(8))
+            isBaselineAligned = false
+        }
+        root.addView(nav,-1,-2)
+        val labels = listOf(R.string.m3_home,R.string.m3_stats,R.string.m3_history,R.string.m3_settings)
+        val icons = listOf(R.drawable.m3_home,R.drawable.m3_stats,R.drawable.m3_history,R.drawable.m3_settings)
+        val buttons = labels.map { id ->
+            TextView(c).apply {
+                setText(id)
+                gravity = Gravity.CENTER
+                textSize = 12f
+                compoundDrawablePadding = p.dp(4)
+                minimumHeight = p.dp(60)
+                setPadding(0,p.dp(6),0,p.dp(6))
+                isFocusable = true
+                nav.addView(this,LinearLayout.LayoutParams(0,-1,1f))
+            }
+        }
+        fun pref(key: String) = requireNotNull(f.findPreference<Preference>(key))
+        pref("pref_history").isVisible = false
+        val back = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() { buttons.first().performClick() }
+        }
+        f.requireActivity().onBackPressedDispatcher.addCallback(f.viewLifecycleOwner, back)
+        fun select(index: Int) {
+            if (index == 2) {
+                val history = pref("pref_history")
+                history.onPreferenceClickListener?.onPreferenceClick(history)
+                return
+            }
+            back.isEnabled = index != 0
+            save.accept(index)
+            content.visibility = if (index == 1) View.GONE else View.VISIBLE
+            stats.visibility = if (index == 1) View.VISIBLE else View.GONE
+            if (index == 1) {
+                stats.removeAllViews()
+                stats.addView(week(p))
+                stats.scrollTo(0,0)
+            }
+            for (key in listOf("metro_status","metro_quick")) pref(key).isVisible = index == 0
+            for (key in listOf("pref_category_main","metro_about")) pref(key).isVisible = index == 3
+            buttons.forEachIndexed { i,b ->
+                val selected = i == index
+                val color = if (selected) p.accent else p.muted
+                b.isSelected = selected
+                b.typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
+                b.setTextColor(color)
+                b.background = if (selected) p.shape(p.selection) else null
+                val icon = androidx.appcompat.content.res.AppCompatResources.getDrawable(c,icons[i])?.mutate()
+                icon?.setTint(color)
+                b.setCompoundDrawablesWithIntrinsicBounds(null,icon,null,null)
+            }
+        }
+        buttons.forEachIndexed { i,b -> b.setOnClickListener { select(i) } }
+        select(initial)
+        return root
+    }
+
+    private fun week(p: Palette): View {
+        val c = p.c
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val days = (6 downTo 0).map { today.minusDays(it.toLong()) }
+        val start = days.first().atStartOfDay(zone).toInstant().toEpochMilli()
+        val rows = ConnectionHistory(c).read().filter { it.timestamp in start..now }
+        val ok = rows.filter { it.isSuccess }
+        val body = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = p.dp(18)
+            setPadding(pad,pad,pad,pad)
+        }
+        fun label(value: String, size: Int, color: Int) {
+            body.addView(TextView(c).apply {
+                text = value
+                textSize = size.toFloat()
+                setTextColor(color)
+                setPadding(0,p.dp(6),0,p.dp(6))
+                if (size >= 20) setTypeface(null,Typeface.BOLD)
+            })
+        }
+        label(c.getString(R.string.m3_week),24,p.ink)
+        label(c.getString(R.string.m3_success),15,p.muted)
+        label(if (rows.isEmpty()) c.getString(R.string.m3_empty)
+              else "${ok.size} / ${rows.size}   ·   ${100 * ok.size / rows.size}%",24,p.accent)
+        val fmt = DateTimeFormatter.ofPattern("EEE, dd.MM")
+        for (day in days) {
+            val daily = rows.filter { java.time.Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() == day }
+            val success = daily.count { it.isSuccess }
+            label(day.format(fmt) + "     " + success + " / " + daily.size,15,p.ink)
+            body.addView(ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal).apply {
+                max = daily.size.coerceAtLeast(1)
+                progress = success
+                progressTintList = ColorStateList.valueOf(p.accent)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },-1,p.dp(12))
+        }
+        if (ok.isNotEmpty()) {
+            label(c.getString(R.string.m3_average),15,p.muted)
+            label("%.1f".format(ok.map { it.duration }.average()/1000) + " " + c.getString(R.string.m3_seconds),22,p.ink)
+        }
+        label(c.getString(R.string.m3_limit),13,p.muted)
+        return body
+    }
+}

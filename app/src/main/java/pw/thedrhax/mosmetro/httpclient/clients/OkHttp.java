@@ -245,7 +245,7 @@ public class OkHttp extends Client {
         }
 
         if (context != null && context.getApplicationContext() != null) {
-            wifi.bindToWifi();
+            if (!wifi.bindToWifi() || !running.get()) throw new InterruptedIOException("Wi-Fi changed");
         }
 
         last_call = client.newCall(builder.build());

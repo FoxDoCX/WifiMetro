@@ -2,6 +2,7 @@
 <resources>
     <!-- Android 15: opt out of forced edge-to-edge (ignored on 16+, SystemBarUtils pads instead) -->
     <style name="AppBaseTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="m3Panel">@color/bgCard</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
@@ -18,6 +19,7 @@
     </style>
 
     <style name="AppBaseTheme.Dark" parent="Theme.AppCompat">
+        <item name="m3Panel">@color/bgSurfaceDarkTheme</item>
         <item name="colorPrimary">@color/colorPrimaryDarkTheme</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDarkDarkTheme</item>
         <item name="colorAccent">@color/colorAccentDarkTheme</item>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="m3_home">Главная</string>
+    <string name="m3_stats">Сводка</string>
+    <string name="m3_history">История</string>
+    <string name="m3_settings">Настройки</string>
+    <string name="m3_diagnostics">Диагностика</string>
+    <string name="m3_close">Скрыть диагностику</string>
+    <string name="m3_week">Последние 7 дней</string>
+    <string name="m3_success">Успешные подключения</string>
+    <string name="m3_average">Среднее время успешной попытки</string>
+    <string name="m3_empty">За этот период записей пока нет</string>
+    <string name="m3_limit">По последним 100 сохранённым результатам</string>
+    <string name="m3_seconds">с</string>
+    <string name="m3_copied">Скопировано</string>
+</resources>

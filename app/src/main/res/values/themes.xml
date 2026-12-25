@@ -1,21 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppBaseTheme" parent="Theme.AppCompat.Light.DarkActionBar">
-        <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="colorAccent">@color/colorAccent</item>
-        <item name="android:windowBackground">@color/bgSecondary</item>
-        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
-        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
-        <item name="actionBarStyle">@style/ActionBarGreen</item>
-        <item name="android:buttonStyle">@style/WifiMetroButton</item>
-        <item name="buttonStyle">@style/WifiMetroButton</item>
-        <item name="android:textColorPrimary">@color/textPrimary</item>
-        <item name="android:textColorSecondary">@color/textSecondary</item>
-        <item name="preferenceTheme">@style/WifiMetroPreferenceTheme</item>
-    </style>
-
     <style name="AppBaseTheme.Dark" parent="Theme.AppCompat">
+        <item name="m3Panel">@color/bgSurfaceDarkTheme</item>
         <item name="colorPrimary">@color/colorPrimaryDarkTheme</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDarkDarkTheme</item>
         <item name="colorAccent">@color/colorAccentDarkTheme</item>
@@ -31,6 +17,7 @@
     </style>
 
     <style name="AppBaseTheme.Dialog" parent="Theme.AppCompat.Light.Dialog">
+        <item name="m3Panel">@color/bgCard</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorAccent">@color/colorAccent</item>
         <item name="android:windowBackground">@color/bgPrimary</item>
@@ -39,6 +26,7 @@
     </style>
 
     <style name="AppBaseTheme.Dark.Dialog" parent="Theme.AppCompat.Dialog">
+        <item name="m3Panel">@color/bgSurfaceDarkTheme</item>
         <item name="colorPrimary">@color/colorPrimaryDarkTheme</item>
         <item name="colorAccent">@color/colorAccentDarkTheme</item>
         <item name="android:windowBackground">@color/bgSurfaceDarkTheme</item>
@@ -53,13 +41,13 @@
     </style>
 
     <style name="ActionBarDark" parent="Widget.AppCompat.ActionBar.Solid">
-        <item name="background">@color/colorPrimary</item>
+        <item name="background">@color/bgPrimaryDarkTheme</item>
         <item name="titleTextStyle">@style/ActionBarGreenTitle</item>
     </style>
 
     <style name="ActionBarGreenTitle" parent="TextAppearance.AppCompat.Widget.ActionBar.Title.Inverse">
         <item name="android:textColor">@color/textOnPrimary</item>
-        <item name="android:textSize">18sp</item>
+        <item name="android:textSize">21sp</item>
     </style>
 
     <!-- Match the old android.preference look: no reserved icon gutter -->

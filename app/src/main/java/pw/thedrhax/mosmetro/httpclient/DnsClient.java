@@ -163,7 +163,7 @@ public class DnsClient implements Dns {
         }
 
         req.setResolver(dns);
-        wifi.bindToWifi();
+        if (!wifi.bindToWifi()) throw new UnknownHostException("Wi-Fi changed");
 
         Record[] res = req.run();
         List<InetAddress> result = new LinkedList<>();

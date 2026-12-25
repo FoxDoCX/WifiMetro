@@ -1,0 +1,15 @@
+<resources>
+    <string name="m3_home">Home</string>
+    <string name="m3_stats">Stats</string>
+    <string name="m3_history">History</string>
+    <string name="m3_settings">Settings</string>
+    <string name="m3_diagnostics">Diagnostics</string>
+    <string name="m3_close">Hide diagnostics</string>
+    <string name="m3_week">Last 7 days</string>
+    <string name="m3_success">Successful connections</string>
+    <string name="m3_average">Average successful attempt</string>
+    <string name="m3_empty">No connections recorded in this period</string>
+    <string name="m3_limit">Based on up to 100 saved results</string>
+    <string name="m3_seconds">s</string>
+    <string name="m3_copied">Copied</string>
+</resources>

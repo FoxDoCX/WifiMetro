@@ -77,11 +77,60 @@ public class ConnectionService extends Service {
     public static final String EXTRA_STOP = "stop"; // boolean
 
     private static final ReentrantLock lock = new ReentrantLock();
-    private static final Listener<Boolean> running = new Listener<>(false);
+    private static final Listener<Boolean> running = new Listener<Boolean>(false) {
+        @Override public synchronized void onChange(Boolean value) { notifyAll(); }
+    };
+    private static volatile ConnectionPhase phase = ConnectionPhase.IDLE;
+
+    private static volatile long completedAt;
+
+    public static ConnectionPhase phase(long openedAt) {
+        return phase.forScreen(completedAt, openedAt);
+    }
+
+    // Listener.set holds this same monitor. Cancellation wakes the worker immediately.
+    private boolean waitForCheck() {
+        synchronized (running) {
+            long deadline = android.os.SystemClock.elapsedRealtime()
+                    + Math.max(1L, pref_internet_check_interval) * 1000L;
+            while (running.get()) {
+                long left = deadline - android.os.SystemClock.elapsedRealtime();
+                if (pref_internet_check && left <= 0) return true;
+                try {
+                    running.wait(pref_internet_check ? left : 0L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    running.set(false);
+                }
+            }
+            return false;
+        }
+    }
     private static String SSID = WifiUtils.UNKNOWN_SSID;
-    /** Queued force/debug restart while a previous run is still holding the lock. */
-    private static final Object pendingLock = new Object();
-    private static Intent pendingRestart = null;
+    // Only the main thread owns the restart slot and the task count.
+    private Intent pendingRestart;
+    private volatile Network sessionNetwork;
+    private boolean automaticRestart;
+
+    private boolean sameWifi() {
+        Network expected = sessionNetwork;
+        if (running.get() && expected != null && expected.equals(wifi.getNetwork(ConnectivityManager.TYPE_WIFI))) return true;
+        running.set(false);
+        return false;
+    }
+
+    private void checkHandover() {
+        if (destroyed || pending_tasks == 0 || cancelled || sessionNetwork == null) return;
+        Network current = wifi.getNetwork(ConnectivityManager.TYPE_WIFI);
+        if (sessionNetwork.equals(current)) return;
+        running.set(false);
+        if (!from_shortcut && current != null && AutoConnect.isEnabled(this)) {
+            automaticRestart = true;
+            pendingRestart = new Intent(this, ConnectionService.class);
+        }
+    }
+    private volatile boolean cancelled;
+    private boolean destroyed;
     private boolean from_shortcut = false;
     private boolean from_debug = false;
 
@@ -148,12 +197,8 @@ public class ConnectionService extends Service {
             @Override
             public Notify locked(boolean locked) {
                 // Show STOP action only if notification is locked
-                if (locked) {
-                    if (notify.mActions.size() == 0)
-                        notify.addAction(getString(R.string.stop), stop_intent);
-                } else {
-                    while (notify.mActions.size() > 0) notify.mActions.remove(0);
-                }
+                clearActions();
+                if (locked) addAction(getString(R.string.stop), stop_intent);
                 return super.locked(locked);
             }
         };
@@ -197,19 +242,21 @@ public class ConnectionService extends Service {
         wifiCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onLost(@NonNull Network network) {
-                if (running.get() && wifi.getNetwork(ConnectivityManager.TYPE_WIFI) == null) {
-                    Logger.log(ConnectionService.this, "Wi-Fi network lost, stopping");
-                    running.set(false);
-                }
+                checkHandover();
+            }
+
+            @Override
+            public void onAvailable(@NonNull Network network) {
+                checkHandover();
             }
         };
         try {
             wifi.getConnectivityManager().registerNetworkCallback(
                     new NetworkRequest.Builder()
                             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                             .build(),
-                    wifiCallback);
+                    wifiCallback, main_handler);
         } catch (RuntimeException ex) {
             wifiCallback = null;
             Logger.log(Logger.LEVEL.DEBUG, ex);
@@ -218,19 +265,33 @@ public class ConnectionService extends Service {
 
     /** Queue an authentication run on the worker thread. Main thread only. */
     private void enqueue(final Intent intent) {
+        sessionNetwork = wifi.getNetwork(ConnectivityManager.TYPE_WIFI);
+        if (sessionNetwork == null) {
+            stopIfIdle();
+            return;
+        }
+        automaticRestart = false;
+        cancelled = false;
         pending_tasks++;
         executor.execute(() -> {
-            Intent next = null;
             try {
-                next = handleIntent(intent);
+                wifi.beginSession(sessionNetwork);
+                try {
+                    handleIntent(intent);
+                } finally {
+                    wifi.endSession();
+                }
             } catch (RuntimeException ex) {
                 Logger.log(Logger.LEVEL.DEBUG, ex);
             } finally {
-                final Intent restart = next;
                 main_handler.post(() -> {
                     pending_tasks--;
-                    if (restart != null) {
-                        Logger.log(this, "Starting queued force/debug run");
+                    if (destroyed) return;
+                    Intent restart = pendingRestart;
+                    pendingRestart = null;
+                    sessionNetwork = null;
+                    if (restart != null && (!automaticRestart || AutoConnect.isEnabled(this))) {
+                        Logger.log(this, "Starting queued run");
                         onStartCommand(restart, 0, 0);
                     } else {
                         stopIfIdle();
@@ -369,7 +430,7 @@ public class ConnectionService extends Service {
     private Provider.RESULT connect(Provider provider) {
         Provider.RESULT result;
         int count = 0;
-        int pref_retry_delay = Util.getIntPreference(this, "pref_retry_delay", 5) * 1000;
+        int pref_retry_delay = Util.getIntPreference(this, "pref_retry_delay", 5);
 
         do {
             if (count > 0) {
@@ -381,12 +442,13 @@ public class ConnectionService extends Service {
                 Logger.log(msg);
                 notify.text(msg).progress(0, true).show();
 
-                if (!running.sleep(pref_retry_delay)) {
+                if (!running.sleep(RetryDelay.millis(pref_retry_delay, count, settings.getBoolean("metro_backoff", false)))) {
                     result = Provider.RESULT.INTERRUPTED;
                     break;
                 }
             }
 
+            if (!sameWifi()) return Provider.RESULT.INTERRUPTED;
             result = provider.start();
 
             if (result == Provider.RESULT.NOT_REGISTERED) break;
@@ -406,64 +468,32 @@ public class ConnectionService extends Service {
 
         // Stop by intent
         if (ACTION_STOP.equals(intent.getAction()) || intent.getBooleanExtra(EXTRA_STOP, false)) {
-            synchronized (pendingLock) {
-                pendingRestart = null;
-            }
-            if (running.get() && lock.isLocked()) {
-                Logger.log(this, "Stopping by Intent");
-                running.set(false);
-            } else if (!running.get()) {
-                stopIfIdle();
-            }
+            pendingRestart = null;
+            cancelled = true;
+            running.set(false);
+            stopIfIdle();
             return START_NOT_STICKY;
         }
 
-        String source;
-        if (intent.getBooleanExtra(EXTRA_DEBUG, false)) {
-            source = "Started from DebugActivity";
-            from_shortcut = true;
-            from_debug = true;
-        } else if (intent.getBooleanExtra(EXTRA_FORCE, false)) {
-            source = "Started from shortcut";
-            from_shortcut = true;
-            from_debug = false;
-        } else {
-            source = "Started by system";
-            from_shortcut = false;
-            from_debug = false;
+        final boolean debug = intent.getBooleanExtra(EXTRA_DEBUG, false);
+        final boolean manual = debug || intent.getBooleanExtra(EXTRA_FORCE, false);
+        // Includes the window before the executor acquires the lock and after it releases it.
+        if (pending_tasks > 0) {
+            if (!manual) checkHandover();
+            if (manual) {
+                automaticRestart = false;
+                pendingRestart = new Intent(intent);
+                cancelled = true;
+                running.set(false);
+            }
+            return START_NOT_STICKY;
         }
-
-        String liveSsid = wifi.getSSID(intent);
+        from_debug = debug;
+        from_shortcut = manual;
+        String source = debug ? "Started from DebugActivity"
+                : manual ? "Started from shortcut" : "Started by system";
         String selected = intent.getStringExtra(EXTRA_SSID);
-
-        // Ignore if service is already running
-        if (lock.isLocked()) {
-            if (from_shortcut) {
-                // Queue a fresh force/debug run after the current one releases the lock.
-                Logger.log(this, "Interrupting previous run for force/debug start");
-                if (selected != null && !selected.isEmpty()) {
-                    Logger.log(this, "Manual network selected (queued): " + selected);
-                }
-                Intent restart = new Intent(this, ConnectionService.class);
-                if (intent.getExtras() != null) {
-                    restart.putExtras(intent.getExtras());
-                }
-                restart.putExtra(EXTRA_FORCE, true);
-                if (intent.getBooleanExtra(EXTRA_DEBUG, false)) {
-                    restart.putExtra(EXTRA_DEBUG, true);
-                }
-                synchronized (pendingLock) {
-                    pendingRestart = restart;
-                }
-                running.set(false);
-            } else if (!running.get()) {
-                // Service is shutting down. Trying to interrupt
-                running.set(true);
-            }
-            return START_NOT_STICKY;
-        }
-
-        SSID = liveSsid;
+        SSID = wifi.getSSID(intent);
         if (selected != null && !selected.isEmpty()) {
             Logger.log(this, "Manual network selected: " + selected);
             // Manual pick: use chosen SSID for this run when forced/debug or live SSID unknown.
@@ -488,10 +518,11 @@ public class ConnectionService extends Service {
         return START_NOT_STICKY;
     }
 
-    /** @return queued force/debug restart, if any */
-    @Nullable
-    private Intent handleIntent(Intent intent) {
-        if (lock.tryLock()) {
+    private void handleIntent(Intent intent) {
+        if (!lock.tryLock()) return;
+        try {
+            if (cancelled) return;
+            phase = ConnectionPhase.CONNECTING;
             Logger.log(this, "Broadcast | ConnectionService (RUNNING = true)");
             sendEvent(new Intent(ACTION_EVENT).putExtra(EXTRA_RUNNING, true));
 
@@ -500,8 +531,9 @@ public class ConnectionService extends Service {
             Logger.log(getString(R.string.auth_connecting, SSID));
 
             running.set(true);
+            if (cancelled) return;
             boolean first_iteration = true;
-            while (running.get()) {
+            while (sameWifi()) {
                 if (!first_iteration) {
                     Logger.log(this, "Still alive!");
                 } else {
@@ -510,25 +542,16 @@ public class ConnectionService extends Service {
 
                 main();
             }
-            lock.unlock();
-
-            Intent next;
-            synchronized (pendingLock) {
-                next = pendingRestart;
-                pendingRestart = null;
+        } finally {
+            try {
+                running.set(false);
+            } finally {
+                phase = phase.stopped();
+                lock.unlock();
             }
-
-            // Keep foreground for a queued restart: re-entering it from background may be denied
-            if (next == null) notify.hide();
-
-            Logger.log(this, "Broadcast | ConnectionService (RUNNING = false)");
+            if (!cancelled) notify.hide();
             sendEvent(new Intent(ACTION_EVENT).putExtra(EXTRA_RUNNING, false));
-
             Logger.date("<<< ");
-            return next;
-        } else {
-            Logger.log(this, "Already running");
-            return null;
         }
     }
 
@@ -667,6 +690,7 @@ public class ConnectionService extends Service {
             return;
         }
 
+        if (!sameWifi()) return;
         if (wifi.isVpnConnected()) {
             Logger.log(Logger.LEVEL.DEBUG, "Warning: VPN detected!");
         }
@@ -708,8 +732,8 @@ public class ConnectionService extends Service {
         long started = System.currentTimeMillis();
         Provider.RESULT result = connect(provider);
 
-        // Notify user if not interrupted
-        if (running.get()) {
+        // Ignore stale results after handover.
+        if (sameWifi()) {
             notify(result);
             if (result != Provider.RESULT.RESTART) {
                 history.add(SSID, provider.getName(), result.name(),
@@ -737,7 +761,10 @@ public class ConnectionService extends Service {
                 ignore_midsession = false;
                 isConnected(gen_204, gen_204.getLastResult());
 
-                if (!from_shortcut || pref_manual_connection_monitoring) break;
+                if (!sameWifi()) return;
+                completedAt = android.os.SystemClock.elapsedRealtimeNanos();
+                phase = ConnectionPhase.success(!from_shortcut || pref_manual_connection_monitoring);
+                if (phase == ConnectionPhase.MONITORING) break;
             default:
                 Logger.log(this, "Stopping by result (" + result.name() + ")");
                 running.set(false);
@@ -751,13 +778,10 @@ public class ConnectionService extends Service {
         );
 
         // Wait while internet connection is available
-        int count = 0;
-        while (running.sleep(1000)) {
-            if (pref_internet_check && ++count == pref_internet_check_interval) {
-                count = 0;
-                if (!isConnected(gen_204)) break;
-            }
+        while (waitForCheck()) {
+            if (!sameWifi() || !isConnected(gen_204)) break;
         }
+        phase = running.get() ? ConnectionPhase.CONNECTING : ConnectionPhase.IDLE;
 
         Logger.log(this, "Broadcast | DISCONNECTED");
         sendEvent(new Intent(ACTION_EVENT_DISCONNECTED));
@@ -788,6 +812,9 @@ public class ConnectionService extends Service {
             } catch (RuntimeException ignored) {}
         }
 
+        destroyed = true;
+        cancelled = true;
+        pendingRestart = null;
         running.set(false);
         executor.shutdown();
         super.onDestroy();
@@ -797,6 +824,8 @@ public class ConnectionService extends Service {
     public void onTimeout(int startId, int fgsType) {
         Logger.log(this, "onTimeout(): dataSync limit reached");
         running.set(false);
+        cancelled = true;
+        pendingRestart = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }

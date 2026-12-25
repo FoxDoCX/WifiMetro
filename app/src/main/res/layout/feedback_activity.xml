@@ -3,16 +3,16 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@color/bgSecondary"
+    android:background="?android:attr/windowBackground"
     android:padding="16dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="@string/feedback_title"
-        android:textColor="@color/colorPrimaryDark"
+        android:textColor="?android:attr/textColorPrimary"
         android:textStyle="bold"
-        android:textSize="16sp"
+        android:textSize="20sp"
         android:paddingBottom="8dp" />
 
     <EditText
@@ -23,10 +23,10 @@
         android:gravity="start|top"
         android:hint="@string/feedback_description"
         android:inputType="textMultiLine"
-        android:background="@drawable/bg_input"
+        android:background="@drawable/m3_panel"
         android:padding="12dp"
-        android:textColor="@color/textPrimary"
-        android:textColorHint="@color/textSecondary" />
+        android:textColor="?android:attr/textColorPrimary"
+        android:textColorHint="?android:attr/textColorSecondary" />
 
     <LinearLayout
         android:layout_width="match_parent"

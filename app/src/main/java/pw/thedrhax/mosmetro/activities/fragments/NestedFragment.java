@@ -51,6 +51,7 @@ public class NestedFragment extends PreferenceFragmentCompat {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        MetroUi.style(this);
         Bundle args = getArguments();
         if (args != null && args.containsKey(ARG_SCROLL_TO)) {
             Preference target = findPreference(args.getString(ARG_SCROLL_TO));

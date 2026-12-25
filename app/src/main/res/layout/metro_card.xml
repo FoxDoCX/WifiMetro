@@ -1,0 +1,28 @@
+<FrameLayout xmlns:app="http://schemas.android.com/apk/res-auto" xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:paddingHorizontal="0dp" android:paddingVertical="12dp">
+    <pw.thedrhax.mosmetro.widgets.NetworkCard
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="20dp"
+        android:focusable="true" android:foreground="?android:attr/selectableItemBackground"
+        android:background="@drawable/metro_surface">
+        <TextView app:drawableStartCompat="@drawable/metro_signal" android:drawablePadding="12dp" android:gravity="center_vertical" android:id="@+id/metro_mode"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textSize="14sp" android:textColor="#78E8CB" />
+        <TextView android:id="@+id/metro_state"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:textSize="26sp" android:accessibilityLiveRegion="polite"
+            android:fontFamily="sans-serif-medium" android:textColor="#FFFFFF" />
+        <Button android:id="@+id/metro_expand" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginTop="12dp"
+            android:textAllCaps="false" android:paddingHorizontal="16dp" android:minHeight="48dp" android:text="@string/m3_diagnostics" android:backgroundTint="#52E8C3" android:textColor="#0E1D2D"/>
+        <TextView android:visibility="gone" android:id="@+id/metro_detail" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="12dp"
+            android:textSize="15sp" android:textColor="#FFFFFF" />
+        <Button android:visibility="gone" android:id="@+id/metro_report" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:textAllCaps="false" android:backgroundTint="#D6F6ED" android:textColor="#0E1D2D" android:text="@string/metro_report" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:textSize="15sp"
+            android:textColor="#D7E3EF" android:text="@string/metro_settings" />
+    </pw.thedrhax.mosmetro.widgets.NetworkCard>
+</FrameLayout>

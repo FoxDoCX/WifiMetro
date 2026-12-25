@@ -201,6 +201,19 @@ public class WifiUtils {
     @Nullable
     @RequiresApi(21)
     public Network getNetwork(int type) {
+        if (type == ConnectivityManager.TYPE_WIFI) {
+            Network preferred = cm.getActiveNetwork();
+            if (isPhysicalWifi(preferred)) return preferred;
+            Network candidate = null;
+            for (Network network : cm.getAllNetworks()) {
+                if (!isPhysicalWifi(network)) continue;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                    return network;
+                candidate = network;
+            }
+            return candidate;
+        }
         for (Network network : cm.getAllNetworks()) {
             NetworkInfo info = cm.getNetworkInfo(network);
             if (info != null && info.getType() == type) {
@@ -219,27 +232,42 @@ public class WifiUtils {
      * Control methods
      */
 
-    // Bind to Network
-    @RequiresApi(21)
-    private void bindToNetwork(@Nullable Network network) {
-        if (Build.VERSION.SDK_INT < 23) {
-            try {
-                ConnectivityManager.setProcessDefaultNetwork(network);
-            } catch (IllegalStateException ignored) {}
-        } else {
-            cm.bindProcessToNetwork(network);
+    private boolean isPhysicalWifi(Network network) {
+        NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+    }
+
+    // One authentication worker owns the process binding, including DNS callbacks.
+    private static Network sessionWifi;
+    private static Network previousBinding;
+
+    public void beginSession(Network network) {
+        synchronized (WifiUtils.class) {
+            previousBinding = cm.getBoundNetworkForProcess();
+            sessionWifi = network;
         }
     }
 
-    // Bind current process to Wi-Fi
-    // Refactored answer from Stack Overflow: http://stackoverflow.com/a/28664841
-    public void bindToWifi() {
-        if (!settings.getBoolean("pref_wifi_bind", true)) return;
+    public void endSession() {
+        synchronized (WifiUtils.class) {
+            Network old = sessionWifi;
+            sessionWifi = null;
+            if (old != null && old.equals(cm.getBoundNetworkForProcess())) {
+                if (!cm.bindProcessToNetwork(previousBinding)) cm.bindProcessToNetwork(null);
+            }
+            previousBinding = null;
+        }
+    }
 
-        if (Build.VERSION.SDK_INT < 21)
-            cm.setNetworkPreference(ConnectivityManager.TYPE_WIFI);
-        else
-            bindToNetwork(getNetwork(ConnectivityManager.TYPE_WIFI));
+    public boolean bindToWifi() {
+        synchronized (WifiUtils.class) {
+            if (sessionWifi == null) return true;
+            Network current = getNetwork(ConnectivityManager.TYPE_WIFI);
+            if (!sessionWifi.equals(current)) return false;
+            if (!settings.getBoolean("pref_wifi_bind", true)) return true;
+            return current.equals(cm.getBoundNetworkForProcess()) || cm.bindProcessToNetwork(current);
+        }
     }
 
     // Report connectivity status to system

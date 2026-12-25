@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
     id 'androidsvgdrawable'
 }
 
@@ -16,10 +17,10 @@ android {
 
     defaultConfig {
         applicationId 'pw.thedrhax.mosmetro'
-        minSdkVersion 26
+        minSdkVersion 29
         targetSdkVersion 36
-        versionCode 93
-        versionName "2.9.3"
+        versionCode 105
+        versionName "3.0.5"
 
         // Build author / branch signature
         def branch_name = System.getenv("BRANCH_NAME") ?: "FoxDoC"
@@ -54,6 +55,8 @@ android {
         }
     }
 
+    kotlinOptions { jvmTarget = '10' }
+
     compileOptions {
         // Flag to enable support for the new language APIs, needs multiDex
         coreLibraryDesugaringEnabled true
@@ -79,7 +82,7 @@ android {
 
     buildTypes {
         debug {
-            debuggable true
+            debuggable !project.hasProperty('distribution')
         }
         release {
             minifyEnabled true
@@ -126,7 +129,9 @@ ext.abiCodes = [
 android.applicationVariants.all { variant ->
     variant.outputs.each { output ->
         def abi = output.getFilter(com.android.build.OutputFile.ABI)
-        if (abi != null && project.ext.abiCodes.containsKey(abi)) {
+        if (abi == null) {
+            output.versionCodeOverride = variant.versionCode * 10
+        } else if (project.ext.abiCodes.containsKey(abi)) {
             output.versionCodeOverride = variant.versionCode * 10 + project.ext.abiCodes.get(abi)
         }
     }

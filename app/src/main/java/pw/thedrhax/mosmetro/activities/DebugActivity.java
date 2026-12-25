@@ -26,7 +26,6 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,6 +51,7 @@ import android.widget.TextView;
 import java.util.LinkedList;
 
 import pw.thedrhax.mosmetro.R;
+import pw.thedrhax.mosmetro.services.ConnectionPhase;
 import pw.thedrhax.mosmetro.services.ConnectionService;
 import pw.thedrhax.util.Logger;
 import pw.thedrhax.util.Util;
@@ -65,7 +65,8 @@ public class DebugActivity extends AppCompatActivity {
     private Button button_connect;
 
     // Status variables
-    private boolean service_running = false;
+    private long openedAt;
+    private ConnectionPhase displayed = ConnectionPhase.IDLE;
 
     // Receivers
     private BroadcastReceiver service_state;
@@ -80,6 +81,13 @@ public class DebugActivity extends AppCompatActivity {
 		ThemeUtils.apply(this);
 		SystemBarUtils.prepare(this);
 		super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                returnToSettings();
+            }
+        });
+		openedAt = savedInstanceState == null ? android.os.SystemClock.elapsedRealtimeNanos()
+                : savedInstanceState.getLong("openedAt");
 		setContentView(R.layout.debug_activity);
 		SystemBarUtils.apply(this);
         if (ThemeUtils.isDark(this)) {
@@ -98,13 +106,12 @@ public class DebugActivity extends AppCompatActivity {
         service_state = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                service_running = intent.getBooleanExtra(ConnectionService.EXTRA_RUNNING, false);
-                button_connect.setText(service_running ?
-                        getString(R.string.stop) : getString(R.string.retry)
-                );
+                renderPhase();
             }
         };
         service_filter = new IntentFilter(ConnectionService.ACTION_EVENT);
+        service_filter.addAction(ConnectionService.ACTION_EVENT_CONNECTED);
+        service_filter.addAction(ConnectionService.ACTION_EVENT_DISCONNECTED);
 
         text_messages = (RecyclerView)findViewById(R.id.text_messages);
         text_messages_adapter = new LogAdapter();
@@ -133,9 +140,15 @@ public class DebugActivity extends AppCompatActivity {
             view_only = intent.getBooleanExtra(INTENT_VIEW_ONLY, false);
         }
 
-        if (!ConnectionService.isRunning() && !view_only){
+        if (savedInstanceState == null && !ConnectionService.isRunning() && !view_only){
             button_connect(null);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putLong("openedAt", openedAt);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
@@ -152,10 +165,21 @@ public class DebugActivity extends AppCompatActivity {
         Logger.registerCallback(this, logger_callback);
         text_messages_adapter.refresh();
 
-        // Get initial ConnectionService state (not very accurate)
-        service_state.onReceive(this,
-                new Intent().putExtra(ConnectionService.EXTRA_RUNNING, ConnectionService.isRunning())
-        );
+        renderPhase();
+    }
+
+    private void renderPhase() {
+        displayed = ConnectionService.phase(openedAt);
+        button_connect.setText(displayed.connected() ? R.string.done :
+                displayed == ConnectionPhase.CONNECTING ? R.string.stop : R.string.retry);
+        TextView heading = findViewById(R.id.connection_heading);
+        heading.setText(displayed.connected() ? R.string.metro_online : R.string.log);
+        invalidateOptionsMenu();
+    }
+
+    @Override public boolean onPrepareOptionsMenu(Menu menu) {
+        menu.findItem(R.id.action_stop_monitor).setVisible(displayed == ConnectionPhase.MONITORING);
+        return super.onPrepareOptionsMenu(menu);
     }
 
     // ActionBar Menu
@@ -176,6 +200,10 @@ public class DebugActivity extends AppCompatActivity {
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (ThemeUtils.handleMenuItem(this, item)) {
+            return true;
+        }
+        if (item.getItemId() == R.id.action_stop_monitor) {
+            if (ConnectionService.phase(openedAt) == ConnectionPhase.MONITORING) stopServiceFromScreen();
             return true;
         }
         switch (item.getItemId()) {
@@ -205,7 +233,7 @@ public class DebugActivity extends AppCompatActivity {
                 return true;
 
             case android.R.id.home:
-                onBackPressed();
+                returnToSettings();
                 return true;
 
             case R.id.action_clear:
@@ -224,8 +252,7 @@ public class DebugActivity extends AppCompatActivity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
+    private void returnToSettings() {
         startActivity(
                 new Intent(this, SettingsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -234,12 +261,23 @@ public class DebugActivity extends AppCompatActivity {
     }
 
     public void button_connect (final View view) {
-        Intent service = new Intent(this, ConnectionService.class);
-        if (service_running)
-            service.setAction(ConnectionService.ACTION_STOP);
-        else
-            service.putExtra(ConnectionService.EXTRA_DEBUG, true);
-        Util.startService(this, service);
+        if (view != null && displayed != ConnectionService.phase(openedAt)) {
+            renderPhase();
+            return;
+        }
+        if (displayed.connected()) {
+            returnToSettings();
+        } else if (displayed == ConnectionPhase.CONNECTING) {
+            stopServiceFromScreen();
+        } else {
+            Util.startService(this, new Intent(this, ConnectionService.class)
+                    .putExtra(ConnectionService.EXTRA_DEBUG, true));
+        }
+    }
+
+    private void stopServiceFromScreen() {
+        Util.startService(this, new Intent(this, ConnectionService.class)
+                .setAction(ConnectionService.ACTION_STOP));
     }
 
     // Handle debug log checkbox
@@ -263,17 +301,19 @@ public class DebugActivity extends AppCompatActivity {
         @Override
         public ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             TextView view = new TextView(parent.getContext());
-            view.setTypeface(Typeface.MONOSPACE);
+            view.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             view.setTextColor(ThemeUtils.isDark(parent.getContext())
                     ? ContextCompat.getColor(parent.getContext(), R.color.textPrimaryDarkTheme)
-                    : Color.BLACK);
-            view.setTextSize(14);
+                    : ContextCompat.getColor(parent.getContext(), R.color.textPrimary));
+            view.setLineSpacing(0, 1.18f);
             view.setMovementMethod(LinkMovementMethod.getInstance());
             return new ViewHolder(view);
         }
 
         @Override
         public void onBindViewHolder(ViewHolder holder, int position) {
+            holder.mTextView.setTypeface(show_debug ? Typeface.MONOSPACE : Typeface.DEFAULT);
+            holder.mTextView.setTextSize(show_debug ? 13 : 15);
             holder.mTextView.setText(getDataset().get(position));
         }
 

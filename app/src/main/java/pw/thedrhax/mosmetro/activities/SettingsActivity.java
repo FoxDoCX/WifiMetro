@@ -139,7 +139,7 @@ public class SettingsActivity extends AppCompatActivity {
         if (settings.getBoolean("pref_battery_saving_ignore", false) || pu.isBatterySavingIgnored()) {
             return;
         }
-        new AlertDialog.Builder(this)
+        new PermissionSheet(this)
                 .setTitle(R.string.dialog_battery_saving)
                 .setMessage(R.string.dialog_battery_saving_summary)
                 .setPositiveButton(R.string.permission_request,
@@ -166,7 +166,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     @RequiresApi(28)
     private void showLocationDialog(boolean coarse) {
-        new AlertDialog.Builder(this).setTitle(R.string.warning)
+        new PermissionSheet(this).setTitle(R.string.warning)
                 .setMessage(coarse ? getString(R.string.coarse_location_permission)
                         : getString(R.string.background_location_permission))
                 .setNegativeButton(coarse ? getString(R.string.force_on) : getString(R.string.force_off),
@@ -189,7 +189,6 @@ public class SettingsActivity extends AppCompatActivity {
                         pu.requestBackgroundLocation(SettingsActivity.this, 2);
                     }
                 })
-                .setCancelable(true)
                 .show();
     }
 
@@ -228,7 +227,7 @@ public class SettingsActivity extends AppCompatActivity {
     @RequiresApi(28)
     private void location_permission_setup() {
         if (!settings.getBoolean("pref_location_ignore", false) && !pu.canReadWifiSsid()) {
-            new AlertDialog.Builder(this)
+            new PermissionSheet(this)
                     .setTitle(R.string.location_permission)
                     .setMessage(Build.VERSION.SDK_INT >= 33
                             ? getString(R.string.nearby_wifi_permission_saving)
@@ -288,6 +287,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         FragmentManager fmanager = getSupportFragmentManager();
         fragment = new SettingsFragment();
+        if (savedInstanceState != null) fragment.restorePage(savedInstanceState.getInt("metroPage", 0));
         fmanager.beginTransaction()
                 .replace(android.R.id.content, fragment)
                 .commit();
@@ -399,6 +399,12 @@ public class SettingsActivity extends AppCompatActivity {
                 return true;
             });
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        if (fragment != null) outState.putInt("metroPage", fragment.currentPage());
+        super.onSaveInstanceState(outState);
     }
 
     @Override

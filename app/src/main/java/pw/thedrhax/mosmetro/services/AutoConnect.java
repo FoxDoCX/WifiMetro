@@ -131,6 +131,8 @@ public final class AutoConnect {
             // Re-registering an equal PendingIntent replaces the previous request
             cm.registerNetworkCallback(request, pi);
         } catch (RuntimeException ex) {
+            // ensure() must retry if registration failed after token creation.
+            pi.cancel();
             Logger.log(Logger.LEVEL.DEBUG, ex);
         }
     }

@@ -1,0 +1,22 @@
+<resources>
+    <string name="metro_offline">Wi-Fi disconnected</string>
+    <string name="metro_online">Wi-Fi internet available</string>
+    <string name="metro_login">Sign in to Wi-Fi</string>
+    <string name="metro_wait">Wi-Fi internet unconfirmed</string>
+    <string name="metro_manual">Automatic login off</string>
+    <string name="metro_service">Automatic login · persistent service</string>
+    <string name="metro_auto">Automatic login · on connection</string>
+    <string name="metro_settings">Wi-Fi settings  →</string>
+    <string name="metro_backoff">Adaptive retry delay</string>
+    <string name="metro_backoff_help">Double the interval after each failure up to 60 s. Longer initial intervals stay unchanged.</string>
+    <string name="metro_report">Copy diagnostics</string>
+    <string name="metro_stats">Successful sign-ins in saved history (7 days)</string>
+    <string name="metro_vpn">Default VPN</string>
+    <string name="metro_location">Precise location permission</string>
+    <string name="metro_background">Background restricted</string>
+    <string name="metro_notifications">Notifications allowed</string>
+    <string name="metro_yes">Yes</string>
+    <string name="metro_no">No</string>
+    <string name="metro_empty">No entries</string>
+    <string name="stop_monitor">Stop monitoring</string>
+</resources>

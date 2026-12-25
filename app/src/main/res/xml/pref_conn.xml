@@ -107,6 +107,9 @@
         android:summary="@string/pref_retry_delay_summary"
         android:title="@string/pref_retry_delay" />
 
+    <CheckBoxPreference android:key="metro_backoff" android:defaultValue="false"
+        android:title="@string/metro_backoff" android:summary="@string/metro_backoff_help" />
+
     <pw.thedrhax.mosmetro.preferences.InputEditTextPreference
         android:defaultValue="0"
         android:inputType="number"

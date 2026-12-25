@@ -152,7 +152,8 @@ public class UpdateChecker {
         for (Map<String, Object> asset : assets) {
             String name = String.valueOf(asset.get("name")).toLowerCase(Locale.ROOT);
             if (!name.endsWith(".apk")) continue;
-            if (name.contains(abi.toLowerCase(Locale.ROOT))) {
+            if (name.endsWith("-universal.apk") && !name.contains("debug")) fallback = asset;
+            if (!abi.isEmpty() && name.endsWith("-" + abi.toLowerCase(Locale.ROOT) + ".apk")) {
                 if (!name.contains("debug")) return asset;
                 if (fallback == null) fallback = asset;
             }

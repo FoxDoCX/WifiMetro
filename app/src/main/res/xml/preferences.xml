@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <PreferenceCategory android:title="@string/pref_category_quick">
+    <Preference
+        android:key="metro_status"
+        android:layout="@layout/metro_card"
+        android:persistent="false"
+        android:selectable="false" />
+
+    <PreferenceCategory android:key="metro_quick" android:title="@string/pref_category_quick">
         <CheckBoxPreference
             android:key="pref_autoconnect"
             android:title="@string/pref_autoconnect"
@@ -101,7 +107,7 @@
             android:iconSpaceReserved="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/about">
+    <PreferenceCategory android:key="metro_about" android:title="@string/about">
         <Preference
             android:key="app_name"
             android:icon="@drawable/ic_launcher"
@@ -116,3 +122,4 @@
             android:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>
+

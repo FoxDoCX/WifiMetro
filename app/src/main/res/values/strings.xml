@@ -34,7 +34,7 @@
     <string name="screen_clear">Clear screen</string>
     <string name="warning">Warning</string>
     <string name="about">About</string>
-    <string name="log">Log</string>
+    <string name="log">Connection log</string>
 
     <string name="form_login">Login:</string>
     <string name="form_password">Password:</string>

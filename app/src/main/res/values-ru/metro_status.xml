@@ -1,0 +1,22 @@
+<resources>
+    <string name="metro_offline">Нет подключения к Wi-Fi</string>
+    <string name="metro_online">Интернет по Wi-Fi доступен</string>
+    <string name="metro_login">Требуется вход в Wi-Fi</string>
+    <string name="metro_wait">Wi-Fi без подтверждённого доступа</string>
+    <string name="metro_manual">Автовход выключен</string>
+    <string name="metro_service">Автовход · постоянная служба</string>
+    <string name="metro_auto">Автовход · при подключении</string>
+    <string name="metro_settings">Настройки Wi-Fi  →</string>
+    <string name="metro_backoff">Адаптивные повторы</string>
+    <string name="metro_backoff_help">Пауза удваивается после ошибки до 60 с. Если начальная пауза больше, она не меняется.</string>
+    <string name="metro_report">Копировать диагностику</string>
+    <string name="metro_stats">Успешные входы в сохранённой истории за 7 дней</string>
+    <string name="metro_vpn">VPN по умолчанию</string>
+    <string name="metro_location">Разрешение на точную геолокацию</string>
+    <string name="metro_background">Работа в фоне ограничена</string>
+    <string name="metro_notifications">Уведомления разрешены</string>
+    <string name="metro_yes">Да</string>
+    <string name="metro_no">Нет</string>
+    <string name="metro_empty">Нет записей</string>
+    <string name="stop_monitor">Остановить мониторинг</string>
+</resources>

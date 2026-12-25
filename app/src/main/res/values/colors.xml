@@ -1,34 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- White + green palette -->
-    <color name="colorPrimary">#1B8A4A</color>
-    <color name="colorPrimaryDark">#146B39</color>
-    <color name="colorPrimaryLight">#2EBF6A</color>
-    <color name="colorAccent">#22C55E</color>
-    <color name="colorAccentSoft">#DCFCE7</color>
+    <!-- Metro 3 -->
+    <color name="colorPrimary">#0E1D2D</color>
+    <color name="colorPrimaryDark">#0A1420</color>
+    <color name="colorPrimaryLight">#32D6B0</color>
+    <color name="colorAccent">#006959</color>
+    <color name="colorAccentSoft">#D6F6ED</color>
 
     <color name="bgPrimary">#FFFFFF</color>
-    <color name="bgSecondary">#F3FBF6</color>
+    <color name="bgSecondary">#F2F5F8</color>
     <color name="bgSurface">#FFFFFF</color>
-    <color name="bgCard">#EAF9F0</color>
+    <color name="bgCard">#FFFFFF</color>
 
-    <color name="textPrimary">#1A2E24</color>
-    <color name="textSecondary">#4B6355</color>
+    <color name="textPrimary">#132235</color>
+    <color name="textSecondary">#506071</color>
     <color name="textOnPrimary">#FFFFFF</color>
-    <color name="divider">#CDEBD9</color>
+    <color name="divider">#D6E3E8</color>
 
-    <color name="buttonPrimary">#1B8A4A</color>
-    <color name="buttonPrimaryPressed">#146B39</color>
-    <color name="buttonSecondary">#E8F8EE</color>
+    <color name="buttonPrimary">#006D5C</color>
+    <color name="buttonPrimaryPressed">#005246</color>
+    <color name="buttonSecondary">#DCF5EF</color>
 
     <!-- Dark theme -->
-    <color name="colorPrimaryDarkTheme">#22A85A</color>
-    <color name="colorPrimaryDarkDarkTheme">#0B1A12</color>
-    <color name="colorAccentDarkTheme">#34D399</color>
-    <color name="bgPrimaryDarkTheme">#121212</color>
-    <color name="bgSecondaryDarkTheme">#161C18</color>
-    <color name="bgSurfaceDarkTheme">#1E2621</color>
-    <color name="textPrimaryDarkTheme">#E8F0EB</color>
-    <color name="textSecondaryDarkTheme">#A8B5AD</color>
-    <color name="dividerDarkTheme">#2A332E</color>
+    <color name="colorPrimaryDarkTheme">#0E1D2D</color>
+    <color name="colorPrimaryDarkDarkTheme">#000000</color>
+    <color name="colorAccentDarkTheme">#52E8C3</color>
+    <color name="bgPrimaryDarkTheme">#000000</color>
+    <color name="bgSecondaryDarkTheme">#000000</color>
+    <color name="bgSurfaceDarkTheme">#151D26</color>
+    <color name="textPrimaryDarkTheme">#F4FAFF</color>
+    <color name="textSecondaryDarkTheme">#B9C6D4</color>
+    <color name="dividerDarkTheme">#26363D</color>
 </resources>

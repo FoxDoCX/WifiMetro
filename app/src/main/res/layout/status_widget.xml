@@ -3,8 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:gravity="center_vertical"
-    android:orientation="vertical"
-    android:padding="8dp">
+    android:background="@drawable/metro_surface" android:orientation="vertical"
+    android:padding="12dp">
 
     <TextView
         android:id="@+id/status_title"
