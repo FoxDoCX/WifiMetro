@@ -1,0 +1,17 @@
+<resources>
+<string name="map_tab">Metro</string>
+<string name="map_title">Moscow Metro</string>
+<string name="map_search">Find station</string>
+<string name="map_favorites">Favorites</string>
+<string name="map_empty">Tap ☆ next to a station in search.</string>
+<string name="map_missing">No stations found</string>
+<string name="map_from">From</string>
+<string name="map_to">To</string>
+<string name="map_swap">Swap stations</string>
+<string name="map_clear">Clear route</string>
+<string name="map_fit">Fit route or network</string>
+<string name="map_summary">≈ %1$d min · Stops %2$d · Changes %3$d</string>
+<string name="map_show">Show route</string>
+<string name="map_change">Change trains</string>
+<string name="map_estimate">Estimate includes walking and waiting. Timetables, delays and temporary closures are excluded.</string>
+<string name="map_shuttle">Infrequent shuttle. Check departure times.</string></resources>

@@ -18,7 +18,7 @@ import java.time.format.DateTimeFormatter
 import java.util.function.IntConsumer
 
 object MetroUi {
-    private class Palette(val c: Context) {
+    internal class Palette(val c: Context) {
         val dark = ThemeUtils.isDark(c)
         val ink = c.getColor(if (dark) R.color.textPrimaryDarkTheme else R.color.textPrimary)
         val muted = c.getColor(if (dark) R.color.textSecondaryDarkTheme else R.color.textSecondary)
@@ -62,14 +62,16 @@ object MetroUi {
         root.addView(content, LinearLayout.LayoutParams(-1,0,1f))
         val stats = ScrollView(c)
         root.addView(stats, LinearLayout.LayoutParams(-1,0,1f))
+        val panel = FrameLayout(c)
+        root.addView(panel, LinearLayout.LayoutParams(-1,0,1f))
         val nav = LinearLayout(c).apply {
             setBackgroundColor(p.surface)
             setPadding(p.dp(8),p.dp(8),p.dp(8),p.dp(8))
             isBaselineAligned = false
         }
         root.addView(nav,-1,-2)
-        val labels = listOf(R.string.m3_home,R.string.m3_stats,R.string.m3_history,R.string.m3_settings)
-        val icons = listOf(R.drawable.m3_home,R.drawable.m3_stats,R.drawable.m3_history,R.drawable.m3_settings)
+        val labels = listOf(R.string.m3_home,R.string.map_tab,R.string.m3_stats,R.string.m3_settings)
+        val icons = listOf(R.drawable.m3_home,R.drawable.metro_fold,R.drawable.m3_stats,R.drawable.m3_settings)
         val buttons = labels.map { id ->
             TextView(c).apply {
                 setText(id)
@@ -89,18 +91,25 @@ object MetroUi {
         }
         f.requireActivity().onBackPressedDispatcher.addCallback(f.viewLifecycleOwner, back)
         fun select(index: Int) {
-            if (index == 2) {
-                val history = pref("pref_history")
-                history.onPreferenceClickListener?.onPreferenceClick(history)
-                return
-            }
             back.isEnabled = index != 0
             save.accept(index)
-            content.visibility = if (index == 1) View.GONE else View.VISIBLE
-            stats.visibility = if (index == 1) View.VISIBLE else View.GONE
-            if (index == 1) {
+            content.visibility = if (index == 0 || index == 3) View.VISIBLE else View.GONE
+            stats.visibility = if (index == 2) View.VISIBLE else View.GONE
+            panel.visibility = if (index == 1) View.VISIBLE else View.GONE
+            (f.requireActivity() as androidx.appcompat.app.AppCompatActivity).supportActionBar
+                ?.setTitle(if (index == 1) R.string.map_title else R.string.app_name)
+            if (index == 1 && panel.childCount == 0) panel.addView(MetroPanel(p))
+            if (index == 2) {
                 stats.removeAllViews()
-                stats.addView(week(p))
+                stats.addView(week(p).apply {
+                    addView(Button(c).apply {
+                        setText(R.string.m3_history)
+                        setOnClickListener {
+                            val history = pref("pref_history")
+                            history.onPreferenceClickListener?.onPreferenceClick(history)
+                        }
+                    })
+                })
                 stats.scrollTo(0,0)
             }
             for (key in listOf("metro_status","metro_quick")) pref(key).isVisible = index == 0
@@ -122,7 +131,7 @@ object MetroUi {
         return root
     }
 
-    private fun week(p: Palette): View {
+    private fun week(p: Palette): LinearLayout {
         val c = p.c
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()

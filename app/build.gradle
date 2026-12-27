@@ -19,8 +19,8 @@ android {
         applicationId 'pw.thedrhax.mosmetro'
         minSdkVersion 29
         targetSdkVersion 36
-        versionCode 106
-        versionName "3.0.6"
+        versionCode 110
+        versionName "3.1.0"
 
         // Build author / branch signature
         def branch_name = System.getenv("BRANCH_NAME") ?: "FoxDoC"

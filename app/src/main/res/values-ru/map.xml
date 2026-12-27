@@ -1,0 +1,17 @@
+<resources>
+<string name="map_tab">Метро</string>
+<string name="map_title">Метро Москвы</string>
+<string name="map_search">Поиск станции</string>
+<string name="map_favorites">Избранное</string>
+<string name="map_empty">В поиске нажмите ☆ у нужной станции.</string>
+<string name="map_missing">Станция не найдена</string>
+<string name="map_from">Откуда</string>
+<string name="map_to">Куда</string>
+<string name="map_swap">Поменять местами</string>
+<string name="map_clear">Сбросить маршрут</string>
+<string name="map_fit">Показать маршрут или всю сеть</string>
+<string name="map_summary">≈ %1$d мин · Перегонов %2$d · Пересадок %3$d</string>
+<string name="map_show">Показать маршрут</string>
+<string name="map_change">Пересадка</string>
+<string name="map_estimate">Время примерное, с учётом переходов и ожидания. Расписание, задержки и временные закрытия не учитываются.</string>
+<string name="map_shuttle">Редкий поезд. Уточните время отправления.</string></resources>

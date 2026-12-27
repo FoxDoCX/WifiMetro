@@ -1,0 +1,103 @@
+package pw.thedrhax.mosmetro.activities.fragments
+
+import java.io.InputStream
+import java.util.PriorityQueue
+
+class MetroNetwork(input: InputStream) {
+    data class Stop(val id: Int, val line: String, val name: String, val x: Int, val y: Int,
+                    val color: Int, val title: String) {
+        val key = "$line/$name"
+        val waitSeconds = when {
+            line.startsWith("D") -> 180
+            line == "14" -> 120
+            else -> 75
+        }
+    }
+    data class Leg(val a: Stop, val b: Stop, val seconds: Int) {
+        val transfer = a.line != b.line
+    }
+    data class Route(val path: List<Stop>, val minutes: Int, val changes: Set<Int>)
+
+    val stops = mutableListOf<Stop>()
+    val legs = mutableListOf<Leg>()
+    private val links = mutableMapOf<Stop,MutableList<Leg>>()
+    private val sorted: List<Stop>
+    private val keys: Map<Stop,String>
+    private fun norm(s: String) = s.lowercase().replace('ё','е').replace('д','d').filter { it.isLetterOrDigit() }
+
+    init {
+        input.bufferedReader().forEachLine { row ->
+            val t = row.split('\t')
+            if (t.size == 7) {
+                require(t[0].toInt() == stops.size)
+                stops.add(Stop(stops.size,t[1],t[2],t[3].toInt(),t[4].toInt(),
+                    t[5].toInt(16) or 0xff000000.toInt(),t[6]))
+            } else {
+                val edge = Leg(stops[t[0].toInt()],stops[t[1].toInt()],t[2].toInt())
+                legs.add(edge)
+                links.getOrPut(edge.a) { mutableListOf() }.add(edge)
+                links.getOrPut(edge.b) { mutableListOf() }.add(Leg(edge.b,edge.a,edge.seconds))
+            }
+        }
+        sorted = stops.sortedBy { it.name.replace('ё','е') }
+        keys = stops.associateWith { norm(it.name) + " " + norm(it.title) + " " + norm(it.line) }
+    }
+
+    fun search(query: String): List<Stop> {
+        val q = norm(query)
+        return sorted.filter { keys.getValue(it).contains(q) }.sortedBy { !keys.getValue(it).startsWith(q) }
+    }
+
+    // Entering Kievskaya from one western branch requires changing trains for the other.
+    private data class State(val stop: Stop, val branch: String = "", val boarding: Boolean = true)
+    private data class Visit(val state: State, val time: Int)
+    fun route(from: Stop, to: Stop): Route {
+        val start = State(from)
+        val queue = PriorityQueue<Visit>(compareBy { it.time })
+        val best = mutableMapOf(start to 0)
+        val previous = mutableMapOf<State,State>()
+        queue.add(Visit(start,0))
+        while (queue.isNotEmpty()) {
+            val (here,time) = queue.remove()
+            if (time != best[here]) continue
+            if (here.stop == to) {
+                val states = generateSequence(here) { previous[it] }.toList().asReversed()
+                val path = states.map { it.stop }
+                val changes = (1 until path.size).filter {
+                    path[it].line != path[it-1].line || switch(states[it-1],path[it])
+                }.toSet()
+                return Route(path,(time+59)/60,changes)
+            }
+            for (leg in links.getValue(here.stop)) {
+                val branch = when {
+                    leg.b.key == "4/Киевская" && western(leg.a) -> leg.a.name
+                    leg.b.key == "D4/Солнечная" -> leg.a.name
+                    else -> ""
+                }
+                val next = State(leg.b,branch,leg.transfer)
+                val wait = when {
+                    leg.transfer -> 0
+                    leg.b.key == "D4/Новопеределкино" -> 2400
+                    switch(here,leg.b) -> 180
+                    here.boarding -> if (here.stop.key == "D4/Новопеределкино") 2400 else here.stop.waitSeconds
+                    else -> 0
+                }
+                val total = time + leg.seconds + wait
+                if (total < (best[next] ?: Int.MAX_VALUE)) {
+                    previous[next] = here
+                    best[next] = total
+                    queue.add(Visit(next,total))
+                }
+            }
+        }
+        error("Disconnected network")
+    }
+
+    private fun western(s: Stop) = s.key == "4/Студенческая" || s.key == "4/Деловой центр"
+    private fun switch(here: State,next: Stop): Boolean {
+        if (here.branch.isEmpty() || here.branch == next.name) return false
+        if (here.stop.key == "D4/Солнечная")
+            return here.branch == "Новопеределкино" || next.name == "Новопеределкино"
+        return western(next)
+    }
+}
