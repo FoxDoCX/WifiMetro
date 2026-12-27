@@ -8,6 +8,16 @@ public class MetroNetworkTest {
     static Stop stop(String s) {
         return net.getStops().stream().filter(x -> x.getKey().equals(s)).findFirst().orElseThrow();
     }
+    static int walking(MetroNetwork.Route trip) {
+        int total = 0;
+        var path = trip.getPath();
+        for(int i = 1; i < path.size(); i++) {
+            var next = path.get(i);
+            var edge = net.adjacent(path.get(i-1)).stream().filter(e -> e.getB().equals(next)).findFirst().orElseThrow();
+            if(edge.getTransfer()) total += edge.getSeconds();
+        }
+        return total;
+    }
     public static void main(String[] args) throws Exception {
         net = new MetroNetwork(new FileInputStream(args[0]));
         var stops = net.getStops();
@@ -42,6 +52,20 @@ public class MetroNetworkTest {
         assert net.route(stop("3/Смоленская"),stop("4/Смоленская")).getPath().size()>2;
         for (String end: List.of("D1/Лобня","D2/Подольск","D3/Ипподром","D4/Апрелевка"))
             assert !net.route(stop(end),stop("17/Звенигородская")).getChanges().isEmpty();
+        int alternatives = 0;
+        for(int i=0;i<stops.size();i+=5) {
+            var a=stops.get(i);
+            var b=stops.get((i*7+115)%stops.size());
+            var fast=net.route(a,b);
+            var few=net.route(a,b,MetroNetwork.Mode.FEW_CHANGES);
+            var walk=net.route(a,b,MetroNetwork.Mode.LESS_WALK);
+            assert fast.getMinutes()<=few.getMinutes() && fast.getMinutes()<=walk.getMinutes();
+            assert few.getChanges().size()<=fast.getChanges().size() && few.getChanges().size()<=walk.getChanges().size();
+            assert walking(walk)<=walking(fast) && walking(walk)<=walking(few);
+            if(!fast.equals(few)||!fast.equals(walk)) alternatives++;
+        }
+        assert alternatives>0;
+        System.out.println("90 route comparisons OK, different choices "+alternatives);
         System.out.println("PASS "+stops.size()+" stops, "+net.getLegs().size()+" links, demo "+demo.getMinutes()+" min");
     }
 }

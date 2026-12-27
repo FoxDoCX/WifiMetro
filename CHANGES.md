@@ -1,9 +1,11 @@
+Архивный отчёт. Актуальные изменения WifiMetro 3.1.1 описаны в README.md и CHANGELOG.
+
 # WifiMetro — что изменено относительно старой сборки
 
 База: fork [XeonDead/mosmetro-android](https://github.com/XeonDead/mosmetro-android)  
 (он же поверх upstream [mosmetro-android/mosmetro-android](https://github.com/mosmetro-android/mosmetro-android)).
 
-Текущая версия сборки: **2.6.1** (`versionCode` 811 / 812 для ABI-сплитов).
+Версия на дату отчёта: **2.6.1** (`versionCode` 811 / 812 для ABI-сплитов).
 
 ---
 

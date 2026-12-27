@@ -1,0 +1,4 @@
+City geometry and exit references © OpenStreetMap contributors, 2026-12-27.
+https://www.openstreetmap.org/copyright
+Derived database city.bin available under ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/
+Big endian. One record per station in metro.tsv order: float32 schematic X,Y, unsigned short byte length, UTF-8 exit references. Then paths: ASCII category (R primary, H trunk/motorway, M Moskva, W other river/canal, P park), unsigned short count, float32 geographic X,Y and schematic X,Y per point. End marker !. Geographic X = (longitude - 37.62)*6250, Y = (55.755 - latitude)*11100.

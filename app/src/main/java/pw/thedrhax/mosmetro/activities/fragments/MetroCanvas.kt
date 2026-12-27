@@ -9,16 +9,50 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
                            private val select: (Stop) -> Unit) : View(p.c) {
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val paper = Color.parseColor(if (p.dark) "#101c29" else "#f4f7fa")
+    private val paper = Color.parseColor(if (p.dark) "#101c29" else "#fafafa")
+    val city = MetroBackdrop(p.dark,context.assets.open("city.bin"),net.stops.size)
+    private val rings = mapOf("5" to RectF(-311f,-296f,281f,296f),
+        "11" to RectF(-1028f,-540f,672f,1160f), "14" to RectF(-845f,-1044f,825f,626f))
+    private val oval = RectF()
+    private fun worldX(s: Stop) = if (city.diagram) city.x[s.id] else s.x.toFloat()
+    private fun worldY(s: Stop) = if (city.diagram) city.y[s.id] else s.y.toFloat()
+    fun overview() {
+        cx = -100f
+        cy = 0f
+        scale = min((width-30*d)/2060f,(height-100*d)/2350f).coerceAtLeast(.025f*d)
+        cy -= 30*d/scale
+        invalidate()
+    }
+    var transparency = 35
+        set(value) {
+            field = value.coerceIn(0,100)
+            invalidate()
+        }
+
+    // Tangents shared by adjoining sections keep curves on station centres.
+    private val neighbours = net.stops.associateWith { s ->
+        net.legs.filter { !it.transfer && (it.a == s || it.b == s) }
+            .map { if (it.a == s) it.b else it.a }
+    }
+    private fun opposite(a: Stop,b: Stop): Stop {
+        val pair = neighbours.getValue(a)
+        return if (pair.size == 2 && pair.contains(b)) pair.first { it != b } else a
+    }
+    private val segment = Path()
     private var cx = 60f
     private var cy = -80f
     private var scale = d * .94f
-    private val boxes = Array(2*net.stops.size+2) { RectF() }
+    private val hubs = setOf("ВДНХ","Киевская","Курская","Павелецкая","Белорусская","ЗИЛ","Сокольники",
+        "Нижегородская","Динамо","Кунцевская","Печатники","Владыкино","Лужники","Каширская",
+        "Выхино","Сокол","Каховская","Москва-Сити","Тёплый Стан","Новогиреево","Щёлковская","Саларьево")
+    private var displayed = emptyList<Stop>()
+    private val numbered = mutableSetOf<String>()
+    private val boxes = Array(3*net.stops.size+4) { RectF() }
     private val occupied = ArrayList<RectF>(boxes.size)
     private val labels = mutableMapOf<Stop,RectF>()
     var path = emptyList<Stop>()
-    private fun x(s: Stop) = width/2f + (s.x-cx)*scale
-    private fun y(s: Stop) = height/2f + (s.y-cy)*scale
+    private fun x(s: Stop) = width/2f + (worldX(s)-cx)*scale
+    private fun y(s: Stop) = height/2f + (worldY(s)-cy)*scale
     private fun color(s: Stop) = if (!p.dark) s.color else s.color or 0x303030
     private val pinch = ScaleGestureDetector(context,object: ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(g: ScaleGestureDetector): Boolean {
@@ -37,7 +71,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             return true
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            val s = net.stops.minByOrNull { hypot(x(it)-e.x,y(it)-e.y) } ?: return false
+            val s = displayed.minByOrNull { hypot(x(it)-e.x,y(it)-e.y) } ?: return false
             val distance = hypot(x(s)-e.x,y(s)-e.y)
             val label = labels.entries.firstOrNull { it.value.contains(e.x,e.y) }?.key
             if (distance < 10*d) select(s) else if (label != null) select(label)
@@ -66,14 +100,18 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     }
     fun fit() {
         val points = path.ifEmpty { net.stops }
-        val left = points.minOf { it.x }
-        val top = points.minOf { it.y }
-        val right = points.maxOf { it.x }
-        val bottom = points.maxOf { it.y }
+        val left = points.minOf { worldX(it) }
+        val top = points.minOf { worldY(it) }
+        val right = points.maxOf { worldX(it) }
+        val bottom = points.maxOf { worldY(it) }
         cx = (right+left)/2f
         cy = (bottom+top)/2f
-        scale = min((width-112*d)/max(1,right-left),(height-130*d)/max(1,bottom-top)).coerceIn(.025f*d,1.65f*d)
-        cy -= 20*d/scale
+        scale = min((width-112*d)/max(1f,right-left),(height-130*d)/max(1f,bottom-top)).coerceIn(.025f*d,1.65f*d)
+        cy -= 12*d/scale
+        if (path.size > 1 && width > 170*d) {
+            val edge = max(x(path.first()),x(path.last()))
+            cx += max(0f,edge-width+84*d)/scale
+        }
         invalidate()
     }
     override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
@@ -81,35 +119,106 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     }
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(paper)
-        val unit = (scale*3).coerceIn(.26f*d,d)
-        val fade = if (path.size < 2) 245 else 103
+        city.draw(canvas,width/2f-cx*scale,height/2f-cy*scale,scale,d,100-transparency)
+        val compact = scale < .21f*d
+        val unit = (scale*3).coerceIn(.37f*d,d)
+        val fade = if (path.size < 2) 245 else 147
+        paint.style = Paint.Style.STROKE
         fun stroke(a: Stop,b: Stop,selected: Boolean) {
-            paint.color = if (a.line == b.line) color(a) else p.muted
-            paint.alpha = if (selected) 255 else fade
-            paint.strokeWidth = when {
-                selected -> 6*d
-                a.line != b.line -> 2*unit
+            val transfer = a.line != b.line
+            if (compact && transfer && !selected) return
+            val thickness = when {
+                compact && selected -> 4*d
+                compact && a.line in rings -> 3.2f*d
+                compact -> if (a.line.startsWith("D")) 1.2f*d else 1.9f*d
+                transfer -> if (selected) 4*d else 2*unit
+                selected -> 7*d
                 a.line.startsWith("D") -> 3*unit
-                else -> 4*unit
+                else -> 4.5f*unit
             }
-            canvas.drawLine(x(a),y(a),x(b),y(b),paint)
+            val ax = x(a)
+            val ay = y(a)
+            val bx = x(b)
+            val by = y(b)
+            if (max(ax,bx) < -100*d || min(ax,bx) > width+100*d ||
+                max(ay,by) < -100*d || min(ay,by) > height+100*d) return
+            segment.rewind()
+            segment.moveTo(ax,ay)
+            val ring = if (city.diagram && !transfer) rings[a.line] else null
+            if (ring != null) {
+                oval.set(ring)
+                oval.left = width/2f+(ring.left-cx)*scale
+                oval.right = width/2f+(ring.right-cx)*scale
+                oval.top = height/2f+(ring.top-cy)*scale
+                oval.bottom = height/2f+(ring.bottom-cy)*scale
+                fun angle(x: Float,y: Float) = Math.toDegrees(atan2(y-oval.centerY(),x-oval.centerX()).toDouble()).toFloat()
+                val start = angle(ax,ay)
+                segment.arcTo(oval,start,(angle(bx,by)-start+540f)%360f-180f,true)
+            } else if (transfer) segment.lineTo(bx,by) else {
+                val prev = opposite(a,b)
+                val next = opposite(b,a)
+                segment.cubicTo(ax+(bx-x(prev))*.14f,ay+(by-y(prev))*.14f,
+                    bx+(ax-x(next))*.14f,by+(ay-y(next))*.14f,bx,by)
+            }
+            paint.color = if (selected && p.dark) Color.WHITE else paper
+            paint.strokeWidth = thickness + (if (selected) 3*d else 2*unit)
+            canvas.drawPath(segment,paint)
+            paint.color = if (transfer) p.muted else color(a)
+            paint.alpha = if (selected) 255 else fade
+            paint.strokeWidth = thickness
+            canvas.drawPath(segment,paint)
         }
         net.legs.forEach { stroke(it.a,it.b,false) }
         path.zipWithNext { a,b -> stroke(a,b,true) }
-        val visible = net.stops.filter { x(it) in 0f..width.toFloat() && y(it) in 0f..height.toFloat() }
+        paint.style = Paint.Style.FILL
         labels.clear()
         occupied.clear()
         occupied.add(boxes[0].apply { set(0f,0f,width.toFloat(),68*d) })
         occupied.add(boxes[1].apply { set(width-68*d,height/2f-86*d,width.toFloat(),height/2f+86*d) })
+        if (compact && path.isEmpty()) {
+            for ((line,bounds) in rings) {
+                val s = net.stops.first { it.line == line }
+                val px = width/2f+(bounds.centerX()-cx)*scale
+                val py = height/2f+(bounds.top-cy)*scale
+                if (!city.diagram) continue
+                occupied.add(boxes[occupied.size].apply { set(px-12*d,py-12*d,px+12*d,py+12*d) })
+                paint.color = color(s)
+                canvas.drawCircle(px,py,11*d,paint)
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 11*d
+                paint.typeface = Typeface.DEFAULT_BOLD
+                paint.color = if (line == "11") Color.BLACK else Color.WHITE
+                canvas.drawText(line,px,py+4*d,paint)
+            }
+        }
+        val visible = net.stops.filter {
+            (!compact || it.name in hubs || it in path) &&
+                x(it) in 0f..width.toFloat() && y(it) in 0f..height.toFloat()
+        }
+        displayed = visible
+        if (transparency < 100 && scale > .70f*d) {
+            val ox = width/2f-cx*scale
+            val oy = height/2f-cy*scale
+            occupied.add(boxes[2].apply {
+                set(ox-5*scale-23*d,oy+30*scale-12*d,ox-5*scale+23*d,oy+30*scale+4*d)
+            })
+            occupied.add(boxes[3].apply {
+                set(ox-21*scale-39*d,oy+78*scale-16*d,ox-21*scale+39*d,oy+78*scale+16*d)
+            })
+        }
         for (s in visible) {
             val end = s == path.firstOrNull() || s == path.lastOrNull()
-            val r = if (end) 15*d else 5*unit
+            val r = if (end) 15*d else if (compact) 3.5f*d else 5*unit
+            if (end) {
+                paint.color = Color.WHITE
+                canvas.drawCircle(x(s),y(s),r+2*d,paint)
+            }
             paint.color = color(s)
             paint.alpha = if (s in path) 255 else fade
             canvas.drawCircle(x(s),y(s),r,paint)
             paint.color = paper
             if (end) {
-                paint.color = Color.WHITE
+                paint.color = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE,color(s)) >= 3) Color.WHITE else Color.BLACK
                 paint.typeface = Typeface.DEFAULT_BOLD
                 paint.textSize = 15*d
                 paint.textAlign = Paint.Align.CENTER
@@ -122,26 +231,56 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             if (labels.keys.any { it.name == s.name && hypot(x(it)-x(s),y(it)-y(s)) < 85*d }) continue
             val end = s == path.firstOrNull() || s == path.lastOrNull()
             paint.typeface = if (s in path) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            paint.textSize = (if (end) 14 else 12)*d
+            paint.textSize = (if (end) 15 else if (s in path) 14 else if (compact) 11 else 12)*d
             val w = paint.measureText(s.name)
             val gap = if (end) 18*d else 8*d
             for (side in 0..3) {
-                val left = when(side) { 0 -> x(s)+gap; 1 -> x(s)-gap-w; else -> x(s)-w/2 }
+                val left = when(side) { 0 -> x(s)+gap; 1 -> x(s)-gap-w; else -> (x(s)-w/2).coerceIn(3*d,max(3*d,width-w-3*d)) }
                 val top = when(side) { 2 -> y(s)+gap; 3 -> y(s)-gap-18*d; else -> y(s)-9*d }
                 val rect = boxes[occupied.size]
                 rect.set(left-2*d,top,left+w+2*d,top+18*d)
                 if (rect.left < 0 || rect.right > width || rect.bottom > height || occupied.any { RectF.intersects(rect,it) }) continue
                 paint.color = paper
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 3*d
+                paint.strokeWidth = 4*d
                 canvas.drawText(s.name,left,top+13*d,paint)
                 paint.style = Paint.Style.FILL
-                paint.color = if (s in path) p.ink else p.muted
+                paint.color = if (s in path || compact) p.ink else p.muted
                 canvas.drawText(s.name,left,top+13*d,paint)
                 labels[s] = rect
                 occupied.add(rect)
                 break
             }
+        }
+        // One line number per visible line where a long segment leaves enough space.
+        if (scale < .55f*d) return
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = 10*d
+        numbered.clear()
+        for (leg in net.legs) {
+            val a = leg.a
+            val b = leg.b
+            if (city.diagram && a.line in rings || leg.transfer || a.line in numbered || a in path || b in path) continue
+            val mx = (x(a)+x(b))/2
+            val my = (y(a)+y(b))/2
+            if (mx !in 14*d..width-14*d || my !in 14*d..height-14*d ||
+                hypot(x(a)-x(b),y(a)-y(b)) < 52*d) continue
+            val prev = opposite(a,b)
+            val next = opposite(b,a)
+            val px = mx + .0525f*(x(b)-x(prev)+x(a)-x(next))
+            val py = my + .0525f*(y(b)-y(prev)+y(a)-y(next))
+            val rect = boxes[occupied.size]
+            rect.set(px-13*d,py-13*d,px+13*d,py+13*d)
+            if (occupied.any { RectF.intersects(it,rect) }) continue
+            occupied.add(rect)
+            numbered.add(a.line)
+            paint.color = paper
+            canvas.drawCircle(px,py,11*d,paint)
+            paint.color = color(a)
+            canvas.drawCircle(px,py,10*d,paint)
+            paint.color = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE,color(a)) >= 4.5) Color.WHITE else Color.BLACK
+            canvas.drawText(a.line,px,py+3.5f*d,paint)
         }
     }
 }

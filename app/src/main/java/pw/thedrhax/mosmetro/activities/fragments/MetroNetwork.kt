@@ -50,16 +50,19 @@ class MetroNetwork(input: InputStream) {
 
     // Entering Kievskaya from one western branch requires changing trains for the other.
     private data class State(val stop: Stop, val branch: String = "", val boarding: Boolean = true)
-    private data class Visit(val state: State, val time: Int)
-    fun route(from: Stop, to: Stop): Route {
+    enum class Mode { FAST, FEW_CHANGES, LESS_WALK }
+    fun adjacent(stop: Stop) = links.getValue(stop).toList()
+    private data class Visit(val state: State, val time: Int, val score: Long)
+    @JvmOverloads
+    fun route(from: Stop, to: Stop, mode: Mode = Mode.FAST): Route {
         val start = State(from)
-        val queue = PriorityQueue<Visit>(compareBy { it.time })
-        val best = mutableMapOf(start to 0)
+        val queue = PriorityQueue<Visit>(compareBy { it.score })
+        val best = mutableMapOf(start to 0L)
         val previous = mutableMapOf<State,State>()
-        queue.add(Visit(start,0))
+        queue.add(Visit(start,0,0L))
         while (queue.isNotEmpty()) {
-            val (here,time) = queue.remove()
-            if (time != best[here]) continue
+            val (here,time,score) = queue.remove()
+            if (score != best[here]) continue
             if (here.stop == to) {
                 val states = generateSequence(here) { previous[it] }.toList().asReversed()
                 val path = states.map { it.stop }
@@ -83,10 +86,16 @@ class MetroNetwork(input: InputStream) {
                     else -> 0
                 }
                 val total = time + leg.seconds + wait
-                if (total < (best[next] ?: Int.MAX_VALUE)) {
+                val priority = when (mode) {
+                    Mode.FAST -> 0
+                    Mode.FEW_CHANGES -> if (leg.transfer || switch(here,leg.b)) 1 else 0
+                    Mode.LESS_WALK -> if (leg.transfer) leg.seconds else 0
+                }
+                val cost = score + leg.seconds + wait + 1_000_000_000L * priority
+                if (cost < (best[next] ?: Long.MAX_VALUE)) {
                     previous[next] = here
-                    best[next] = total
-                    queue.add(Visit(next,total))
+                    best[next] = cost
+                    queue.add(Visit(next,total,cost))
                 }
             }
         }

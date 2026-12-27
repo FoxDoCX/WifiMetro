@@ -14,4 +14,4 @@
 <string name="map_show">Show route</string>
 <string name="map_change">Change trains</string>
 <string name="map_estimate">Estimate includes walking and waiting. Timetables, delays and temporary closures are excluded.</string>
-<string name="map_shuttle">Infrequent shuttle. Check departure times.</string></resources>
+<string name="map_shuttle">Infrequent shuttle. Check departure times.</string><string name="map_transparency">City transparency</string><string name="map_opacity_value">City transparency  %1$d%%</string></resources>

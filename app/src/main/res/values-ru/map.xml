@@ -14,4 +14,4 @@
 <string name="map_show">Показать маршрут</string>
 <string name="map_change">Пересадка</string>
 <string name="map_estimate">Время примерное, с учётом переходов и ожидания. Расписание, задержки и временные закрытия не учитываются.</string>
-<string name="map_shuttle">Редкий поезд. Уточните время отправления.</string></resources>
+<string name="map_shuttle">Редкий поезд. Уточните время отправления.</string><string name="map_transparency">Прозрачность подложки</string><string name="map_opacity_value">Прозрачность подложки  %1$d%%</string></resources>
