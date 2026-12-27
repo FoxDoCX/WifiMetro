@@ -1,6 +1,7 @@
 package pw.thedrhax.mosmetro.activities.fragments
 
 import android.view.*
+import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.widget.*
 import android.graphics.Typeface
 import android.app.Dialog
@@ -12,14 +13,18 @@ import pw.thedrhax.mosmetro.R
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
 
 internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
-    private val net = MetroNetwork(context.assets.open("metro.tsv"))
+    private val pack = MapPack.current(context)
+    private val data = pack.travel(context)
+    fun stale() = pack !== MapPack.current(context)
+    private val net = MetroNetwork(pack.open(context,"metro.tsv"))
     private val prefs = context.getSharedPreferences("metro",0)
     private val stars = prefs.getStringSet("stars",emptySet()).orEmpty().toMutableSet()
     private fun saved(k: String) = net.stops.find { it.key == prefs.getString(k,null) }
+    private var via = saved("via")
     private var from = saved("from")
     private var to = saved("to")
     private var mode = MetroNetwork.Mode.FAST
-    private val map = MetroCanvas(p,net) { stationInfo(it) }
+    private val map = MetroCanvas(p,net,pack) { stationInfo(it) }
     private val ru = resources.configuration.locales[0].language == "ru"
     private fun tr(russian: String, english: String) = if (ru) russian else english
     private val modes = listOf(tr("Быстрее","Fastest"),tr("Меньше пересадок","Fewer changes"),tr("Меньше пешком","Less walking"))
@@ -51,6 +56,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             isBaselineAligned = false
             addView(button(str(R.string.map_search)) { search(from == null || to != null) }.apply {
                 gravity = Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(p.muted)
                 setPadding(dp(16),0,0,0)
                 setCompoundDrawablesWithIntrinsicBounds(R.drawable.metro_search,0,0,0)
@@ -105,7 +112,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                         prefs.edit().putBoolean("diagram",map.city.diagram).apply()
                         adjust.visibility = GONE
                         bar.visibility = VISIBLE
-                        if (map.path.isEmpty()) map.overview() else map.fit()
+                        if (map.path.isEmpty()) map.overview() else map.animateFit()
                     }.apply {
                         setTextColor(p.accent)
                         background = p.shape(p.selection)
@@ -121,6 +128,9 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             setTextColor(p.accent)
         },dp(48),-2)
         frame.addView(adjust,FrameLayout.LayoutParams(-1,-2).apply { setMargins(dp(14),dp(12),dp(14),0) })
+        bar.addView(button("⋮",25) { toolsMenu() }.apply {
+            contentDescription = tr("Инструменты","Tools")
+        },dp(44),-2)
         bar.addView(button("") {
             bar.visibility = GONE
             adjust.visibility = VISIBLE
@@ -136,7 +146,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             setPadding(dp(6),dp(2),dp(6),dp(2))
             background = p.shape(p.surface,6)
             setOnClickListener {
-                val credits = context.assets.open("OSM.txt").bufferedReader().use { it.readText() }
+                val credits = pack.open(context,"OSM.txt").bufferedReader().use { it.readText() }
                 menu("OpenStreetMap",ScrollView(context).apply { addView(label(credits,14)) },android.R.string.ok).show()
             }
         },FrameLayout.LayoutParams(-2,-2,Gravity.START or Gravity.BOTTOM))
@@ -145,6 +155,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             elevation = dp(3).toFloat()
             addView(button("+",24) { map.zoom(1.6f) },-1,-2)
             addView(button("−",24) { map.zoom(.625f) },-1,-2)
+            addView(button("⌖",26) { locate() }.apply {
+                contentDescription = "Моё местоположение"
+                setTextColor(p.accent)
+            },-1,-2)
             addView(button("◎",23) { map.fit() }.apply {
                 contentDescription = str(R.string.map_fit)
                 setTextColor(p.accent)
@@ -160,6 +174,718 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         update()
     }
 
+    private val location = MapLocation(map)
+    private fun locate() = location.center(activity())
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) post { if (isShown) location.resume() } else location.stop()
+    }
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && isShown) location.resume()
+    }
+
+    private fun ride(route: MetroNetwork.Route) {
+        val path = route.path
+        val paid = TravelRules.fare(route,data.rate()).total
+        val clock = TripClock(route.times) { android.os.SystemClock.elapsedRealtime() }
+        val body = column()
+        val remaining = label("",22,p.accent)
+        val current = label("",if (prefs.getBoolean("largeRide",false)) 32 else 19)
+        val upcoming = label("",15,p.muted)
+        val hint = label("",15,p.accent)
+        val progress = ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply {
+            max = route.times.last()
+            progressTintList = android.content.res.ColorStateList.valueOf(p.accent)
+        }
+        body.addView(remaining)
+        body.addView(progress,-1,dp(30))
+        body.addView(current)
+        body.addView(upcoming)
+        body.addView(hint)
+        var voice: android.speech.tts.TextToSpeech? = null
+        var ready = false
+        var last = -1
+        fun refresh() {
+            val i = clock.index
+            val rest = route.times.last()-clock.elapsed
+            progress.progress = clock.elapsed
+            remaining.text = if (rest == 0) tr("Прибытие","Arrival") else "≈ %d:%02d".format(rest/60,rest%60)
+            if (i == last) return
+            last = i
+            Journey.progress(context,route,clock)
+            current.text = path[i].line+" · "+path[i].name
+            val next = path.getOrNull(i+1)
+            upcoming.text = if (next == null) "" else
+                (if (i+1 in route.changes) tr("Пересадка → ","Transfer → ") else tr("Далее · ","Next · "))+next.name
+            val end = route.changes.firstOrNull { it > i }?.minus(1) ?: path.lastIndex
+            val stop = path[end]
+            val cars = if (end > 0 && stop.line == path[end-1].line)
+                carHint(stop,path[end-1],path.getOrNull(end+1)?.takeIf { it.line != stop.line }) else ""
+            hint.text = "\n"+stop.name+"\n"+cars
+            if (ready && !clock.paused) voice?.speak(current.text.toString()+". "+upcoming.text,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"stop")
+        }
+        body.addView(button("Размер станции · А / АА",14) {
+            val large = !prefs.getBoolean("largeRide",false)
+            prefs.edit().putBoolean("largeRide",large).apply()
+            current.textSize = if (large) 32f else 19f
+        })
+        val row = LinearLayout(context)
+        val pause = button(tr("Пауза","Pause"),15) {}
+        fun sync() {
+            if (clock.paused) voice?.stop()
+            pause.text = if (clock.paused) tr("Продолжить","Resume") else tr("Пауза","Pause")
+            refresh()
+            Journey.reset(context,route,clock)
+        }
+        val locator = context.getSystemService(android.location.LocationManager::class.java)
+        var tracking = false
+        val gps = button("Уточнять по GPS · выкл",14) {}
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(loc: android.location.Location) {
+                if (!tracking || clock.paused || !loc.hasAccuracy() || loc.accuracy>60 ||
+                    android.os.SystemClock.elapsedRealtimeNanos()-loc.elapsedRealtimeNanos !in 0L..15000000000L) return
+                val idx = clock.index+1
+                val next = path.getOrNull(idx) ?: return
+                if (idx in route.changes || route.times[idx]-clock.elapsed>120) return
+                val d = FloatArray(1)
+                android.location.Location.distanceBetween(loc.latitude,loc.longitude,55.755-next.y/11100.0,37.62+next.x/6250.0,d)
+                if (d[0]+loc.accuracy<140) {
+                    clock.jump(idx)
+                    sync()
+                }
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            override fun onStatusChanged(provider: String,status: Int,extras: android.os.Bundle?) {}
+        }
+        fun stopGps() {
+            if (tracking) locator?.removeUpdates(listener)
+            tracking = false
+            gps.text = "Уточнять по GPS · выкл"
+        }
+        gps.setOnClickListener {
+            val permission = android.Manifest.permission.ACCESS_FINE_LOCATION
+            if (tracking) stopGps()
+            else if (context.checkSelfPermission(permission)!=PERMISSION_GRANTED) {
+                activity()?.requestPermissions(arrayOf(permission,android.Manifest.permission.ACCESS_COARSE_LOCATION),3232)
+                Toast.makeText(context,"После разрешения нажмите ещё раз",Toast.LENGTH_LONG).show()
+            } else if (locator?.isProviderEnabled("gps")==true) {
+                try {
+                    locator.requestLocationUpdates("gps",5000L,0f,listener)
+                    tracking = true
+                    gps.text = "Уточнять по GPS · вкл"
+                } catch (_: SecurityException) { stopGps() }
+            } else Toast.makeText(context,"GPS недоступен",Toast.LENGTH_SHORT).show()
+        }
+        body.addView(gps)
+        pause.setOnClickListener { clock.toggle(); sync() }
+        row.addView(button("− 1") { clock.jump(clock.index-1); sync() },weight())
+        row.addView(pause,LayoutParams(0,-2,1.4f))
+        row.addView(button("+ 1") { clock.jump(clock.index+1); sync() },weight())
+        body.addView(row)
+        body.addView(button(tr("Голос · выкл","Voice · off"),15) {}.apply {
+            setOnClickListener {
+                if (voice != null) {
+                    ready = false
+                    voice?.shutdown()
+                    voice = null
+                    text = tr("Голос · выкл","Voice · off")
+                } else {
+                    text = tr("Загрузка…","Loading…")
+                    voice = android.speech.tts.TextToSpeech(context) { status ->
+                        post {
+                            val engine = voice ?: return@post
+                            val local = if (status == 0) engine.voices?.firstOrNull {
+                                !it.isNetworkConnectionRequired && it.locale.language == "ru" &&
+                                    "notInstalled" !in it.features.orEmpty()
+                            } else null
+                            ready = local != null && engine.setVoice(local) == 0
+                            text = if (ready) tr("Голос · вкл","Voice · on") else tr("Нет офлайн-голоса","No offline voice")
+                            last = -1
+                            refresh()
+                        }
+                    }
+                }
+            }
+        },-1,-2)
+        body.addView(label(tr("По умолчанию — расчёт по времени. На поверхности GPS может отметить следующую станцию раньше. Уведомления могут задерживаться. Завершите для записи всей поездки в сводку.",
+            "Estimated without GPS. Adjust with −1 or +1. Alerts may be late. Closing ends the trip."),13,p.muted))
+        if (context.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true)
+            body.addView(button(tr("Разрешить уведомления","Enable notifications"),14) {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
+            })
+        body.addView(button(tr("Отменить без записи","Cancel without saving"),14) { opened?.dismiss() })
+        var recorded = false
+        val dialog = menu(tr("В пути","In transit"),ScrollView(context).apply { addView(body) },R.string.trip_finish) {
+            if (!recorded) {
+                recorded = true
+                TripStats.add(context,route,clock.activeSeconds,paid)
+                Toast.makeText(context,tr("Поездка добавлена в сводку","Trip added to summary"),Toast.LENGTH_SHORT).show()
+            }
+        }
+        val loop = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing) return
+                refresh()
+                current.postDelayed(this,500)
+            }
+        }
+        val rideAction: (Int)->Unit = { step ->
+            if (step == 0) dialog.dismiss()
+            else { clock.jump(clock.index+step); sync() }
+        }
+        dialog.setOnDismissListener {
+            stopGps()
+            current.removeCallbacks(loop)
+            voice?.shutdown()
+            voice = null
+            if (Journey.action === rideAction) { Journey.action = null; Journey.reset(context) }
+            if (opened === dialog) opened = null
+        }
+        body.addView(button("Пропустил остановку · изменить старт",14) {
+            dialog.dismiss()
+            via = null
+            search(true)
+        })
+        dialog.show()
+        Journey.action = rideAction
+        sync()
+        loop.run()
+    }
+
+    private fun train(part: Char): View = LinearLayout(context).apply {
+        contentDescription = tr("Начало поезда справа","Front on right")
+        gravity = Gravity.CENTER_VERTICAL
+        for (i in 0..5) {
+            val on = when(part) { 'F' -> i>=4; 'B' -> i<=1; else -> i in 2..3 }
+            addView(View(context).apply { background = p.shape(if (on) p.accent else p.muted,4)
+                alpha = if (on) 1f else .32f
+            },LayoutParams(0,dp(15),1f).apply { marginEnd = dp(3) })
+        }
+        addView(label("▶",14,p.accent))
+    }
+
+    private fun planner(minutes: Int) {
+        val time = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE,minutes+15) }
+        android.app.TimePickerDialog(context,{ _,h,m ->
+            time.set(java.util.Calendar.HOUR_OF_DAY,h)
+            time.set(java.util.Calendar.MINUTE,m)
+            time.set(java.util.Calendar.SECOND,0)
+            if (time.timeInMillis <= System.currentTimeMillis()) time.add(java.util.Calendar.DAY_OF_MONTH,1)
+            time.add(java.util.Calendar.MINUTE,-minutes)
+            val whenText = java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault()).format(time.time)
+            val message = if (time.timeInMillis < System.currentTimeMillis()) tr("Уже поздно. Выезд требовался в ","Too late. Departure was due at ")
+                else tr("Выезжайте около ","Leave around ")
+            Toast.makeText(context,message+whenText,Toast.LENGTH_LONG).show()
+        },time.get(java.util.Calendar.HOUR_OF_DAY),time.get(java.util.Calendar.MINUTE),true).show()
+    }
+
+    fun shortcut(key: String) {
+        when (key) {
+            "recent" -> recent()
+            "search" -> search(from==null || to!=null,planning=true)
+            "wallet" -> wallet()
+            "help" -> help()
+            "wifi" -> diagnostics()
+            "location" -> locate()
+            "tools" -> toolsMenu()
+            "updates" -> updatesMenu()
+            "stars" -> search(from == null || to != null,true)
+            else -> {
+                via = null
+                val dest = saved(key)
+                if (dest == null) searchPlace(key)
+                else {
+                    to = dest
+                    if (from == dest) from = null
+                    update()
+                    if (from == null) search(true)
+                }
+            }
+        }
+    }
+
+    private fun updatesMenu() {
+        val prefs = MapSync.source(context)
+        val body = column()
+        val url = prefs.getString("url","").orEmpty()
+        val current = data.rate()
+        val labels = listOf("Карта","Тарифы","Расписание","Пересадки","Закрытия")
+        for ((i,file) in DataFeed.names.withIndex()) {
+            val version = pack.feed?.parts?.get(file)?.version
+            val value = version?.let { "v$it" } ?: when (i) {
+                0,2,3 -> "v"+pack.version
+                else -> "встроено"
+            }
+            val caption = when (i) {
+                0 -> net.stops.size.toString()+" станций"
+                1 -> "${current.city} / ${current.suburb} ₽"
+                2 -> "${timetable.size} направлений"
+                4 -> "${data.active().size} сейчас"
+                else -> "вагоны и выходы"
+            }
+            body.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10),dp(6),dp(10),dp(6))
+                if (i%2==0) background = p.shape(p.selection,12)
+                addView(column().apply {
+                    addView(label(labels[i],16,p.ink))
+                    addView(label(caption,13,p.muted))
+                },weight())
+                addView(label(value,13,p.accent))
+            },-1,-2)
+        }
+        data.active().forEach { body.addView(label(it.key+" · "+it.note,14,p.accent)) }
+        data.upcoming()?.let { body.addView(label("С ${it.start} по Москве · ${it.city} / ${it.suburb} ₽",14,p.accent)) }
+        val checked = prefs.getLong("checked",0)
+        val status = label(if (checked==0L) "Проверок пока не было" else
+            java.text.DateFormat.getDateTimeInstance(3,3).format(java.util.Date(checked))+" · "+prefs.getString("status",""),14,p.muted)
+        status.setPadding(0,dp(12),0,dp(8))
+        body.addView(status)
+        val link = EditText(context).apply {
+            setTextColor(p.ink)
+            setHintTextColor(p.muted)
+            hint = "HTTPS · manifest.json"
+            setText(url.ifEmpty { prefs.getString("manual",MapSync.DEFAULT) })
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(false)
+            setHorizontallyScrolling(false)
+            textSize = 14f
+            maxLines = 4
+            visibility = GONE
+        }
+        val sourceTitle = if (link.text.toString()==MapSync.DEFAULT) "GitHub · WifiMetro" else "Другой сервер"
+        body.addView(button("Источник · $sourceTitle  ▾",14) {
+            link.visibility = if (link.visibility==GONE) VISIBLE else GONE
+        }.apply { setTextColor(p.accent) },-1,-2)
+        body.addView(link)
+        fun address(): String? {
+            val text = link.text.toString().trim()
+            if (!MapDownload.valid(text)) {
+                link.visibility = VISIBLE
+                link.error = "HTTPS · manifest.json или .wmap без параметров"
+                return null
+            }
+            prefs.edit().putString("manual",text).apply()
+            return text
+        }
+        fun option(text: String, action: () -> Unit) = body.addView(button(text,15,action),-1,-2)
+        option(if (url.isEmpty()) "Автообновление · выкл" else "✓ Автообновление · каждые 6 ч") {
+            val value = if (url.isEmpty()) address() else ""
+            if (value!=null) { MapSync.schedule(context,value); updatesMenu() }
+        }
+        for ((key,title) in listOf("wifi" to "Только Wi-Fi","notify" to "Уведомлять об изменениях")) {
+            body.addView(CheckBox(context).apply {
+                text = title
+                setTextColor(p.ink)
+                isChecked = prefs.getBoolean(key,key=="wifi")
+                setOnCheckedChangeListener { _,on ->
+                    prefs.edit().putBoolean(key,on).apply()
+                    if (key=="notify" && on && context.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled()!=true)
+                        status.text = "Уведомления запрещены в настройках Android"
+                }
+            })
+        }
+        if ((pack.feed?.revision ?: 0)<5) option("Установить пакет №5 из приложения") {
+            val app = context.applicationContext
+            status.text = "Проверка подписи…"
+            Thread {
+                val result = MapSync.local(app)
+                post {
+                    Toast.makeText(app,result,Toast.LENGTH_LONG).show()
+                    if (stale()) activity()?.recreate() else status.text = result
+                }
+            }.start()
+        }
+        val checkButton = button("Проверить обновления") {
+            address()?.let { addr ->
+                if (url.isNotEmpty() && addr!=url) MapSync.schedule(context,addr)
+                status.text = "Проверка…"
+                val app = context.applicationContext
+                Thread {
+                    val text = MapSync.check(app,addr) { false }
+                    post {
+                        if (stale()) { Toast.makeText(app,text,Toast.LENGTH_LONG).show(); activity()?.recreate() }
+                        else if (status.isAttachedToWindow) { status.text = text; Toast.makeText(context,text,Toast.LENGTH_LONG).show() }
+                    }
+                }.start()
+            }
+        }
+        body.addView(checkButton.apply {
+            setTextColor(p.surface)
+            background = p.shape(p.accent)
+        },-1,-2)
+        fun chooseFile(task: String) = context.startActivity(android.content.Intent(context,TravelFiles::class.java).setAction(task))
+        option("Обновить из папки") { chooseFile("folder") }
+        option("Импорт .wdata или .wmap") { chooseFile("map") }
+        if (pack.installed) option("Вернуть встроенные данные и отключить автообновление") {
+            MapSync.schedule(context,"")
+            MapPack.revert(context)
+            activity()?.recreate()
+        }
+        menu("Обновление данных",ScrollView(context).apply { addView(body) },android.R.string.cancel).show()
+    }
+
+    private fun sheet(title: String,body: LinearLayout) =
+        menu(title,ScrollView(context).apply { addView(body) },android.R.string.cancel).show()
+
+    private fun input(prompt: String,number: Boolean = true) = EditText(context).apply {
+        hint = prompt
+        setTextColor(p.ink)
+        setHintTextColor(p.muted)
+        minimumHeight = dp(52)
+        if (number) inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        filters = arrayOf(android.text.InputFilter.LengthFilter(if (number) 6 else 500))
+    }
+
+    private fun walking(route: MetroNetwork.Route) {
+        val body = column()
+        val result = label("",20,p.accent)
+        val fields = listOf("До входа" to route.path.first(),"После выхода" to route.path.last()).map { (title,s) ->
+            body.addView(station(s,net.landmark(s)))
+            val key = "walk:"+s.key
+            input(title+" · мин").also { field ->
+                field.setText(prefs.getString(key,""))
+                body.addView(field)
+            }
+        }
+        fun calculate() {
+            val extra = fields.sumOf { it.text.toString().toIntOrNull() ?: 0 }
+            result.text = "≈ "+(route.minutes+extra)+" мин вместе с метро"
+        }
+        fields.forEach { it.doAfterTextChanged { calculate() } }
+        calculate()
+        body.addView(result)
+        body.addView(label("Укажите своё время пешком. Пустое поле считается за 0 мин.",14,p.muted))
+        menu("От двери до двери",body,android.R.string.ok) {
+            prefs.edit().putString("walk:"+route.path.first().key,fields.first().text.toString())
+                .putString("walk:"+route.path.last().key,fields.last().text.toString()).apply()
+        }.show()
+    }
+
+    private fun help() {
+        val body = column()
+        body.addView(label("Покажите сотруднику метро, где вы находитесь",15,p.muted))
+        body.addView(button("Выбрать станцию",17) { searchPlace("info") })
+        for ((name,num) in listOf("Экстренные службы" to "112","Забытые вещи · Московский транспорт" to "3210")) {
+            body.addView(button(name+"  ·  "+num) {
+                try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL,android.net.Uri.parse("tel:"+num)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    Toast.makeText(context,"Номер для звонка — "+num,Toast.LENGTH_LONG).show()
+                }
+            }.apply { setTextColor(p.accent) })
+        }
+        body.addView(label("Для поиска вещи укажите время, линию, направление и приметы вещи. Для звонка нужна мобильная связь.",15))
+        body.addView(button("Станции с туалетом рядом") {
+            val list = column()
+            val nearby = net.stops.filter { amenities[it.id]?.contains("Туалет")==true }.sortedBy { it.name }
+            for (s in nearby) list.addView(station(s,amenities[s.id]?.lines()?.firstOrNull { it.contains("Туалет") }).apply {
+                setOnClickListener { stationInfo(s) }
+            })
+            if (nearby.isEmpty()) list.addView(label("Данных нет",16))
+            sheet("Рядом со станцией · OSM",list)
+        })
+        sheet("Помощь в пути",body)
+    }
+
+    private fun wallet() {
+        val body = column()
+        val rate = data.rate()
+        body.addView(label("Кошелёк · центр "+rate.city+" ₽ · пригород "+rate.suburb+" ₽",16))
+        val cost = input("Цена проездного, ₽")
+        cost.setText(prefs.getString("pass",""))
+        val count = input("Оплачиваемых поездок за срок")
+        val outer = CheckBox(context).apply { text = "Пригород"; setTextColor(p.ink) }
+        val result = label("",16,p.accent)
+        fun compare() {
+            val price = cost.text.toString().toLongOrNull() ?: 0
+            val trips = count.text.toString().toLongOrNull() ?: 0
+            val unit = if (outer.isChecked) rate.suburb else rate.city
+            result.text = if (price<=0 || unit<=0) "Сравните билеты одной зоны" else
+                "Проездной выгоднее от "+(price/unit+1)+" поездок"+
+                if (trips==0L) "" else "\nКошелёк ≈ "+unit*trips+" ₽ · "+
+                    when {
+                        price==unit*trips -> "одинаково"
+                        price<unit*trips -> "экономия с проездным "+(unit*trips-price)+" ₽"
+                        else -> "экономия с кошельком "+(price-unit*trips)+" ₽"
+                    }
+        }
+        cost.doAfterTextChanged { prefs.edit().putString("pass",it.toString()).apply(); compare() }
+        count.doAfterTextChanged { compare() }
+        outer.setOnCheckedChangeListener { _,_ -> compare() }
+        compare()
+        listOf(cost,count,outer,result).forEach { body.addView(it) }
+        val timer = Chronometer(context).apply {
+            isCountDown = true
+            setTextColor(p.accent)
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setOnChronometerTickListener { if (base<=android.os.SystemClock.elapsedRealtime()) { stop(); text="Время вышло" } }
+        }
+        fun start(end: Long) {
+            val left = end-System.currentTimeMillis()
+            timer.visibility = if (left>0) VISIBLE else GONE
+            if (left>0) {
+                timer.base = android.os.SystemClock.elapsedRealtime()+left
+                timer.start()
+            } else timer.stop()
+        }
+        start(prefs.getLong("transferEnd",0))
+        body.addView(timer)
+        body.addView(label("\nТаймер от момента оплаты. Право на пересадку зависит от маршрута.",14,p.muted))
+        val row = LinearLayout(context)
+        for (minutes in listOf(rate.normal,rate.extended,0)) row.addView(button(if (minutes==0) "Сброс" else "$minutes мин") {
+            val end = System.currentTimeMillis()+minutes*60000L
+            prefs.edit().putLong("transferEnd",end).apply()
+            start(end)
+        },weight())
+        body.addView(row)
+        body.addView(button("Окончание проездного · в календарь",14) {
+            val today = java.time.LocalDate.now()
+            android.app.DatePickerDialog(context,{ _,y,m,d ->
+                val time = java.time.LocalDate.of(y,m+1,d).atTime(9,0)
+                    .atZone(java.time.ZoneId.of("Europe/Moscow")).toInstant().toEpochMilli()
+                val intent = android.content.Intent(android.content.Intent.ACTION_INSERT)
+                    .setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                    .putExtra(android.provider.CalendarContract.Events.TITLE,"Истекает проездной Тройки")
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME,time)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME,time+900000L)
+                try { context.startActivity(intent) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    Toast.makeText(context,"Календарь не установлен",Toast.LENGTH_SHORT).show()
+                }
+            },today.year,today.monthValue-1,today.dayOfMonth).show()
+        })
+        sheet("Тройка",body)
+    }
+
+    private val entrances by lazy { Entrances(context) }
+
+    private fun notebook(s: Stop) {
+        val body = column()
+        body.addView(label(s.name,30))
+        body.addView(label(s.line+" · "+s.title,16,p.accent))
+        val gates = entrances.gates(s,map.city.exits[s.id])
+        if (gates.isNotEmpty()) {
+            body.addView(Entrances.Plot(p,s,gates),-1,dp(184))
+            body.addView(label("Выходы по данным OSM · север вверху\nБлизкие номера могут быть скрыты",13,p.muted))
+        }
+        val links = net.adjacent(s)
+        val row = LinearLayout(context)
+        for (leg in links.filterNot { it.transfer }) row.addView(button("→ "+leg.b.name,14) { notebook(leg.b) },weight())
+        body.addView(row)
+        body.addView(View(context).apply { setBackgroundColor(s.color) },-1,dp(6))
+        body.addView(label("Выходы · "+map.city.exits[s.id].ifBlank { "нет данных" },16))
+        for (leg in links.filter { it.transfer }) body.addView(button("Переход → "+leg.b.line+" · "+leg.b.name,15) { notebook(leg.b) })
+        body.addView(label(amenities[s.id].orEmpty(),14,p.muted))
+        body.addView(label("\nМои отметки · по московскому времени",16,p.accent))
+        val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Moscow"))
+        val key = "crowd:"+s.key+":"+now.dayOfWeek.value+":"
+        val levels = listOf("Свободно","Средне","Тесно")
+        val history = label("",14)
+        fun refresh() {
+            val marks = (0..23).mapNotNull { h -> levels.getOrNull(prefs.getInt(key+h,-1))?.let { "$h ч · $it" } }
+            history.text = if (marks.isEmpty()) "За этот день недели отметок пока нет" else marks.joinToString("\n")
+        }
+        val choices = LinearLayout(context)
+        levels.forEachIndexed { i,title -> choices.addView(button(title,14) {
+            prefs.edit().putInt(key+now.hour,i).apply()
+            refresh()
+        },weight()) }
+        body.addView(choices)
+        refresh()
+        body.addView(history)
+        val note = input("Моя заметка",false)
+        note.setText(prefs.getString("note:"+s.key,""))
+        body.addView(note)
+        body.addView(button("Сохранить заметку") {
+            prefs.edit().putString("note:"+s.key,note.text.toString().trim()).apply()
+            opened?.dismiss()
+        }.apply { background = p.shape(p.selection) })
+        sheet("Связи станции · условная схема",body)
+    }
+
+    private fun diagnostics() {
+        val body = column()
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val vpn = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+        val dns = cm.getLinkProperties(cm.activeNetwork)?.isPrivateDnsActive
+        fun state(v: Boolean?) = when(v) { true -> "включён"; false -> "выключен"; null -> "нет данных" }
+        val status = TravelWidget.wifi(context)
+        body.addView(label(status,19,p.accent))
+        body.addView(label("\nVPN · "+state(vpn)+"\nЧастный DNS · "+state(dns),16))
+        val s = from
+        if (s!=null) {
+            val key = "wifi:"+s.key
+            val log = prefs.getString(key,"").orEmpty()
+            body.addView(button("Записать замер · "+s.name) {
+                val time = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+                prefs.edit().putString(key,("$time · $status\n"+log).lines().take(10).joinToString("\n")).apply()
+                diagnostics()
+            })
+            body.addView(label(log,14,p.muted))
+            body.addView(button("Очистить замеры") { prefs.edit().remove(key).apply(); diagnostics() })
+        } else body.addView(label("Выберите станцию отправления для записи замера.",15,p.muted))
+        body.addView(button("Проверить снова") { diagnostics() })
+        sheet("Сеть Android",body)
+    }
+
+    private fun toolsMenu() {
+        val body = column()
+        fun heading(title: String) = body.addView(label(title,15,p.accent).apply { setPadding(0,dp(12),0,dp(5)) })
+        fun option(name: String, action: () -> Unit) = body.addView(button(name,15,action),-1,-2)
+        fun file(action: String) = context.startActivity(android.content.Intent(context,TravelFiles::class.java).setAction(action))
+        option("Помощь в пути") { help() }
+        option("Тройка · расходы и пересадки") { wallet() }
+        option("Диагностика Wi-Fi") { diagnostics() }
+        option("Станции · заметки и загруженность") { searchPlace("info") }
+        heading(tr("Карта","Map"))
+        option(if (card.visibility == GONE) tr("Вернуть панель","Show panel") else tr("На весь экран","Full screen")) {
+            card.visibility = if (card.visibility == GONE) VISIBLE else GONE
+            opened?.dismiss()
+        }
+        option(tr("Ближайшие станции · GPS","Nearby stations · GPS")) { nearby() }
+        option(tr("Размер подписей · ","Label size · ")+prefs.getInt("font",100)+"%") {
+            val value = when (prefs.getInt("font",100)) { 100 -> 115; 115 -> 130; 130 -> 90; else -> 100 }
+            prefs.edit().putInt("font",value).apply()
+            map.labelScale = value/100f
+            map.invalidate()
+            toolsMenu()
+        }
+        for ((key,title) in listOf("autoTheme" to tr("Тема системы","System theme"),
+            "oled" to tr("AMOLED · тёмная карта","AMOLED · dark map"),"dynamic" to "Material You · Android 12+")) {
+            if (key == "dynamic" && android.os.Build.VERSION.SDK_INT < 31) continue
+            val active = prefs.getBoolean(key,false)
+            option((if (active) "✓ " else "")+title) {
+                prefs.edit().putBoolean(key,!active).apply()
+                activity()?.recreate()
+            }
+        }
+        heading(tr("Диагностика","Diagnostics"))
+        val report = label(TravelWidget.wifi(context),15)
+        body.addView(report)
+        option(tr("Повторить проверку","Refresh status")) {
+            report.text = TravelWidget.wifi(context)
+            pw.thedrhax.mosmetro.widgets.StatusWidget.updateAll(context)
+        }
+        val settings = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val quiet = settings.getBoolean("metro_problems_only",false)
+        option((if (quiet) "✓ " else "")+tr("Оповещать о проблемах","Alert on problems")) {
+            settings.edit().putBoolean("metro_problems_only",!quiet).apply()
+            toolsMenu()
+        }
+        body.addView(label(tr("Успешный вход без звука. Системное уведомление службы остаётся.",
+            "Silent on success. The service notification remains visible."),13,p.muted))
+        option(tr("Панель Wi-Fi","Wi-Fi panel")) {
+            try { context.startActivity(android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)) }
+            catch (_: android.content.ActivityNotFoundException) { report.text = tr("Панель недоступна","Panel unavailable") }
+        }
+        option("Обновление данных · "+(pack.feed?.revision ?: pack.version)) { updatesMenu() }
+        heading(tr("Избранное и настройки карты","Places and map settings"))
+        body.addView(label(tr("Файл содержит Дом и Работу. Храните его в надёжном месте.","File includes Home and Work. Keep it private."),13,p.muted))
+        option(tr("Сохранить копию","Back up")) { file("backup") }
+        option(tr("Восстановить","Restore")) { file("restore") }
+        menu(tr("Инструменты","Tools"),ScrollView(context).apply { addView(body) },android.R.string.cancel).show()
+    }
+
+    private fun activity(): android.app.Activity? {
+        var c = context
+        while (c is android.content.ContextWrapper) {
+            if (c is android.app.Activity) return c
+            c = c.baseContext
+        }
+        return null
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun nearby() {
+        val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+        val coarse = android.Manifest.permission.ACCESS_COARSE_LOCATION
+        if (context.checkSelfPermission(fine) != PERMISSION_GRANTED && context.checkSelfPermission(coarse) != PERMISSION_GRANTED) {
+            activity()?.requestPermissions(arrayOf(fine,coarse),3232)
+            Toast.makeText(context,tr("После разрешения повторите поиск","Retry after granting access"),Toast.LENGTH_LONG).show()
+            return
+        }
+        val lm = context.getSystemService(android.location.LocationManager::class.java) ?: return
+        val body = column()
+        val msg = label(tr("Поиск на поверхности…","Getting location…"),15)
+        body.addView(msg)
+        val dialog = menu(tr("Рядом","Nearby"),ScrollView(context).apply { addView(body) },android.R.string.cancel)
+        dialog.show()
+        val listener = object: android.location.LocationListener {
+            override fun onLocationChanged(loc: android.location.Location) {
+                lm.removeUpdates(this)
+                if (!dialog.isShowing) return
+                msg.text = tr("По прямой · приблизительно","Straight line · approximate")
+                net.stops.map { s ->
+                    val result = FloatArray(1)
+                    android.location.Location.distanceBetween(loc.latitude,loc.longitude,55.755-s.y/11100.0,37.62+s.x/6250.0,result)
+                    s to result[0].toInt()
+                }.sortedBy { it.second }.take(5).forEach { (s,m) ->
+                    body.addView(station(s,"≈ "+m+tr(" м"," m")+entrances.nearest(s,map.city.exits[s.id],loc)).apply {
+                        setOnClickListener { dialog.dismiss(); choose(s,true) }
+                    })
+                }
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            override fun onStatusChanged(provider: String,status: Int,extras: android.os.Bundle?) {}
+        }
+        fun stop() {
+            lm.removeUpdates(listener)
+            if (body.childCount == 1) msg.text = tr("Нет сигнала. Повторите на поверхности.","No fix. Try outdoors.")
+        }
+        val timeout = Runnable { stop() }
+        dialog.setOnDismissListener { msg.removeCallbacks(timeout); stop(); if (opened === dialog) opened = null }
+        val provider = if (context.checkSelfPermission(fine)==PERMISSION_GRANTED && lm.isProviderEnabled("gps")) "gps" else "network"
+        try {
+            if (!lm.isProviderEnabled(provider)) stop() else {
+                lm.requestLocationUpdates(provider,1000L,0f,listener)
+                msg.postDelayed(timeout,20000)
+            }
+        } catch (_: SecurityException) { stop() } catch (_: IllegalArgumentException) { stop() }
+    }
+
+    private fun share(path: List<Stop>, info: String) {
+        val text = info+"\n"+path.joinToString("\n") { it.line+" · "+it.name }
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(android.content.Intent.EXTRA_TEXT,text)
+        context.startActivity(android.content.Intent.createChooser(intent,null))
+    }
+
+    private fun saveMap() {
+        if (map.width == 0 || map.height == 0) return
+        val image = android.graphics.Bitmap.createBitmap(map.width,map.height,android.graphics.Bitmap.Config.ARGB_8888)
+        map.draw(android.graphics.Canvas(image))
+        val resolver = context.contentResolver
+        Thread {
+            var uri: android.net.Uri? = null
+            val success = try {
+                val values = android.content.ContentValues().apply {
+                    put("_display_name","WifiMetro-"+System.currentTimeMillis()+".png")
+                    put("mime_type","image/png")
+                    put("is_pending",1)
+                }
+                val row = requireNotNull(resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values))
+                uri = row
+                requireNotNull(resolver.openOutputStream(row)).use { check(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)) }
+                values.clear()
+                values.put("is_pending",0)
+                check(resolver.update(row,values,null,null)==1)
+                true
+            } catch (_: Exception) {
+                uri?.let { runCatching { resolver.delete(it,null,null) } }
+                false
+            } finally { image.recycle() }
+            post { Toast.makeText(context,if (success) tr("Карта в галерее","Saved to gallery") else tr("Ошибка записи","Save failed"),Toast.LENGTH_SHORT).show() }
+        }.start()
+    }
+
+
     private fun choose(s: Stop,origin: Boolean,restart: Boolean = false) {
         if (origin) {
             from = s
@@ -171,6 +897,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private var opened: Dialog? = null
 
     override fun onDetachedFromWindow() {
+        location.stop()
         opened?.dismiss()
         super.onDetachedFromWindow()
     }
@@ -181,7 +908,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         setTextColor(color)
     }
 
-    private fun menu(title: String, content: View, action: Int): Dialog {
+    private fun menu(title: String, content: View, action: Int, confirm: (() -> Unit)? = null): Dialog {
         val theme = if (p.dark) android.R.style.Theme_Material_Dialog_NoActionBar
             else android.R.style.Theme_Material_Light_Dialog_NoActionBar
         val dialog = Dialog(context,theme)
@@ -194,13 +921,15 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 setTypeface(null,Typeface.BOLD)
                 setPadding(0,0,0,dp(12))
             },-1,-2)
+            if (content is ScrollView) content.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             addView(content,LayoutParams(-1,-2,1f))
-            addView(button(str(action)) { dialog.dismiss() }.apply {
+            addView(button(str(action)) { confirm?.invoke(); dialog.dismiss() }.apply {
                 background = p.shape(if (action == android.R.string.ok) p.accent else p.selection,16)
                 setTextColor(if (action == android.R.string.ok) p.surface else p.accent)
                 setTypeface(null,Typeface.BOLD)
             },LayoutParams(-1,-2).apply { topMargin = dp(12) })
         })
+        if (action == R.string.trip_finish) dialog.setCanceledOnTouchOutside(false)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -233,21 +962,137 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
 
     private fun places() = listOf("home" to tr("Дом","Home"),"office" to tr("Работа","Work"))
     private fun searchPlace(key: String) = search(true,placeKey=key)
-    private fun stationInfo(s: Stop) {
+    private val guide by lazy {
+        pack.open(context,"guide.tsv").bufferedReader().useLines { rows ->
+            rows.associate { row ->
+                val fields = row.split('\t')
+                (fields[0].toInt() to fields[1].toInt()) to fields.drop(2).associate {
+                    it.first() to it.drop(2).split(',')
+                }
+            }
+        }
+    }
+
+    private val timetable by lazy {
+        pack.open(context,"times.tsv").bufferedReader().useLines { lines ->
+            lines.mapNotNull { row ->
+                val t = row.split('\t')
+                if (t.size!=7) null else (t[0] to t[1]) to TravelRules.trainTimes(t.subList(2,6),t[6].toIntOrNull()==null)
+            }.toMap()
+        }
+    }
+    private fun transferNote(a: Stop,b: Stop) = when (a.key+"→"+b.key) {
+        "7/Пушкинская→2/Тверская","7/Пушкинская→9/Чеховская",
+        "2/Тверская→7/Пушкинская","2/Тверская→9/Чеховская" -> "Центр зала → лестница по указателю «"+b.name+"»"
+        "5/Комсомольская→1/Комсомольская" -> "Центр зала → коридор к Сокольнической линии и Казанскому вокзалу"
+        "8/Третьяковская→2/Новокузнецкая" -> "Северный зал → восточный торец → середина зала «Новокузнецкой»"
+        "2/Новокузнецкая→8/Третьяковская" -> "Южный торец → южный зал «Третьяковской» → поезда к Новокосино"
+        else -> ""
+    }
+    private val amenities by lazy {
+        pack.open(context,"amenities.tsv").bufferedReader().useLines { lines ->
+            lines.associate { it.substringBefore('\t').toInt() to it.substringAfter('\t').replace("\\n","\n") }
+        }
+    }
+    private fun accessNote(s: Stop) = when (s.key) {
+        "17/Звенигородская" -> tr("Восточный и западный вестибюли · ул. Шеногина, Шелепихинское шоссе, 1-й Силикатный проезд","East and west lobbies · Шеногина, Шелепихинское шоссе, 1-й Силикатный проезд")
+        "D3/Малино" -> tr("Платформу закрывали на реконструкцию. Проверьте остановку поезда перед поездкой.","Platform closed for reconstruction in 2023. Check current service before travelling.")
+        "D1/Тимирязевская" -> tr("№1 · метро, Дмитровское шоссе\n№2 · ул. Яблочкова и Фонвизина","№1 · Metro, Дмитровское шоссе\n№2 · Яблочкова, Фонвизина")
+        "D2/Царицыно" -> tr("№1–2 · метро, парк «Сосенки»\n№3–4 · музей-заповедник «Царицыно»","№1–2 · Metro, Сосенки park\n№3–4 · Царицыно museum")
+        "D4/Серп и Молот" -> tr("№1 · метро, Международная ул.\n№2 · шоссе Энтузиастов","№1 · Metro, Международная\n№2 · шоссе Энтузиастов")
+        else -> ""
+    }
+
+    private val estimateNote get() = tr("≈ По расположению на карте. Лестницы и коридоры могут вести в другую часть платформы.",
+        "≈ Based on map positions. Stairs and corridors may lead to a different part of the platform.")
+
+    private fun carHint(s: Stop, previous: Stop, target: Stop? = null, all: Boolean = false): String {
+        val groups = guide[s.id to previous.id].orEmpty()
+        val hints = mutableListOf<String>()
+        for (zone in "FCMBU") {
+            val items = groups[zone] ?: continue
+            val destinations = mutableListOf<String>()
+            val selected = prefs.getString("exit:"+s.key,null)
+            val exits = items.filterNot { it.startsWith("@") }.filter {
+                all || selected == null || selected !in map.city.exits[s.id].split(", ") || it == selected
+            }
+            if (target == null && exits.isNotEmpty()) destinations.add("№ " + exits.joinToString(", "))
+            for (id in items.filter { it.startsWith("@") }) {
+                val stop = net.stops[id.drop(1).toInt()]
+                if (all || stop == target) destinations.add("→ " + stop.line + " · " + stop.name)
+            }
+            if (destinations.isEmpty()) continue
+            val part = when (zone) {
+                'F' -> tr("≈ Первые вагоны","≈ Front cars")
+                'B' -> tr("≈ Последние вагоны","≈ Rear cars")
+                'C' -> tr("Середина поезда","Middle cars")
+                'U' -> tr("Вагон неизвестен","Car unknown")
+                else -> tr("≈ Середина поезда","≈ Middle cars")
+            }
+            hints.add(part + "  " + destinations.joinToString("  "))
+        }
+        return hints.joinToString("\n")
+    }
+
+    private fun stationInfo(s: Stop, arrival: Stop? = null) {
         val body = column()
         val links = net.adjacent(s)
         body.addView(station(s,s.title))
+        body.addView(button("Схема станции · заметки · загрузка",15) { notebook(s) }.apply { setTextColor(p.accent) })
+        body.addView(button("Ехать через эту станцию",15) { opened?.dismiss(); via=s; update() })
         fun section(title: String,value: String) {
             if (value.isEmpty()) return
             body.addView(label(title,13,p.accent).apply { setPadding(0,dp(10),0,dp(3)) })
             body.addView(label(value,15))
         }
-        if (s.key in listOf("1/Лубянка","1/Охотный ряд")) {
-            section(tr("Удобные вагоны","Suggested cars"),tr("Середина поезда для перехода в центре зала","Middle cars for the central transfer"))
+        data.active().firstOrNull { it.key==s.key }?.let { section("Станция закрыта",it.note) }
+        val departures = links.filterNot { it.transfer }.mapNotNull {
+            timetable[s.key to it.b.key]?.let { times -> "→ "+it.b.name+" · "+times }
         }
-        section(tr("Соседние станции","Adjacent stops"),links.filterNot { it.transfer }.joinToString(" · ") { it.b.name })
+        if (departures.isNotEmpty()) {
+            section(tr("Первый и последний поезд · мск","First and last train · MSK"),departures.joinToString("\n"))
+            body.addView(label(tr("Мосметро и vMetro · возможны изменения","Metro directory · times may change"),12,p.muted))
+        }
+        section(tr("Ориентиры","Landmarks"),net.landmark(s))
+        section(tr("Выходы","Exits"),map.city.exits[s.id])
+        val numbers = map.city.exits[s.id].split(", ").filter { it.isNotEmpty() }
+        if (numbers.size > 1) {
+            val buttons = LinearLayout(context)
+            for (number in numbers) buttons.addView(button("№"+number,14) {
+                prefs.edit().putString("exit:"+s.key,number).apply()
+                if (from == s) from = null
+                choose(s,false)
+                opened?.dismiss()
+            },dp(54),-2)
+            body.addView(label(tr("Выбрать выход для маршрута","Choose destination exit"),13,p.muted))
+            body.addView(HorizontalScrollView(context).apply { addView(buttons) })
+        }
+        section(tr("На станции","At the station"),accessNote(s))
+        val directions = links.filterNot { it.transfer }.map { it.b }
+        if (directions.isNotEmpty()) {
+            val hints = label("",15)
+            val choices = column()
+            fun select(previous: Stop) {
+                hints.text = carHint(s,previous,all=true)
+                directions.forEachIndexed { i,stop ->
+                    val selected = stop == previous
+                    val item = choices.getChildAt(i) as TextView
+                    item.isSelected = selected
+                    item.text = (if (selected) "✓ " else "") + stop.name
+                    item.background = p.shape(if (selected) p.selection else p.surface)
+                }
+            }
+            for (stop in directions) choices.addView(button(stop.name,14) { select(stop) },-1,-2)
+            select(arrival?.takeIf { it in directions } ?: directions.first())
+            if (hints.text.isNotEmpty()) {
+                body.addView(label(tr("Вагоны · откуда приезжаете?","Cars · arriving from"),13,p.accent))
+                body.addView(choices)
+                body.addView(hints)
+                body.addView(label(estimateNote,13,p.muted))
+            } else section(tr("Соседние станции","Adjacent stops"),directions.joinToString(" · ") { it.name })
+        }
         section(tr("Пересадки","Transfers"),links.filter { it.transfer }.joinToString("\n") { it.b.line+" · "+it.b.name })
-        section(tr("Выходы по данным OSM","Exits via OSM"),map.city.exits[s.id])
+        section(tr("Как пройти","Directions"),links.filter { it.transfer }.map { transferNote(s,it.b) }.filter { it.isNotEmpty() }.joinToString("\n"))
         val actions = LinearLayout(context)
         for (origin in listOf(true,false)) {
             actions.addView(button(str(if (origin) R.string.map_from else R.string.map_to),15) {
@@ -267,10 +1112,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             },weight())
         }
         body.addView(shortcuts,-1,-2)
-        menu(tr("Станция","Station"),ScrollView(context).apply { addView(body) },android.R.string.cancel).show()
+        amenities[s.id]?.let {
+            section("OpenStreetMap · "+tr("На станции и рядом","At or near the station"),it)
+            body.addView(label(tr("По прямой от центра станции. Доступность и часы работы могут меняться. Время поездов уточняйте отдельно.",
+                "Straight-line distances. Access and opening hours may change. Check train schedules separately."),13,p.muted))
+        }
+        menu(tr("Станция","Station"),ScrollView(context).apply { addView(body) },android.R.string.cancel).apply {
+            window?.setGravity(Gravity.BOTTOM)
+            window?.setWindowAnimations(android.R.style.Animation_InputMethod)
+            show()
+        }
     }
     private fun remember(a: Stop,b: Stop) {
-        val key = a.key+"|"+b.key
+        val key = a.key+"|"+b.key+(via?.let { "|"+it.key } ?: "")
         val rows = prefs.getString("trips","").orEmpty().lines()
         prefs.edit().putString("trips",(listOf(key)+rows).filter { it.isNotEmpty() }.distinct().take(10).joinToString("\n")).apply()
     }
@@ -278,11 +1132,13 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val list = column()
         for (row in prefs.getString("trips","").orEmpty().lines()) {
             val keys = row.split('|')
-            if (keys.size != 2) continue
+            if (keys.size !in 2..3) continue
             val start = net.stops.find { it.key == keys[0] } ?: continue
             val end = net.stops.find { it.key == keys[1] } ?: continue
-            list.addView(button(start.line+" "+start.name+" → "+end.line+" "+end.name,15) {
+            val middle = if (keys.size==3) net.stops.find { it.key == keys[2] } ?: continue else null
+            list.addView(button(start.line+" "+start.name+" → "+end.line+" "+end.name+(middle?.let { "\nЧерез "+it.name } ?: ""),15) {
                 opened?.dismiss()
+                via = middle
                 from = start
                 to = end
                 update()
@@ -295,10 +1151,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }.apply { setTextColor(p.accent) },-1,-2)
         menu(tr("Недавние маршруты","Recent routes"),ScrollView(context).apply { addView(list) },android.R.string.cancel).show()
     }
-    private fun search(origin: Boolean,favorites: Boolean = false,placeKey: String? = null) {
+    private fun search(origin: Boolean,favorites: Boolean = false,placeKey: String? = null,planning: Boolean = false) {
         val body = column()
         val input = EditText(context).apply {
-            hint = str(if (origin) R.string.map_from else R.string.map_to)
+            hint = if (placeKey=="via" || placeKey=="info") "Название станции" else str(if (origin) R.string.map_from else R.string.map_to)
             setSingleLine()
             setTextColor(p.ink)
             setHintTextColor(p.muted)
@@ -321,8 +1177,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }
         body.addView(empty)
         list.emptyView = empty
-        val dialog = menu(places().find { it.first == placeKey }?.second ?: str(if (favorites) R.string.map_favorites else R.string.map_search),body,android.R.string.cancel)
-        fun results() = net.search(input.text.toString()).filter { (!favorites || it.key in stars) && (origin || it != from) }
+        val dialog = menu(if (planning) (if (origin) tr("Отправление","Departure") else tr("Куда едем?","Destination")) else if (placeKey=="via") "Через станцию" else places().find { it.first == placeKey }?.second ?: str(if (favorites) R.string.map_favorites else R.string.map_search),body,android.R.string.cancel)
+        fun results() = net.search(input.text.toString()).filter { (!favorites || it.key in stars) && (origin || it != from) && (placeKey != "via" || (it != from && it != to)) }
         val adapter = object: BaseAdapter() {
             var rows = results()
             fun refresh() { rows = results(); notifyDataSetChanged() }
@@ -339,7 +1195,15 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                         isFocusable = true
                         setOnClickListener {
                             dialog.dismiss()
+                            if (placeKey == "via") { via = s; update(); return@setOnClickListener }
+                            if (placeKey == "info") { notebook(s); return@setOnClickListener }
                             if (placeKey != null) prefs.edit().putString(placeKey,s.key).apply()
+                            if (planning && origin) {
+                                via = null
+                                choose(s,true,true)
+                                search(false,planning=true)
+                                return@setOnClickListener
+                            }
                             choose(s,if (placeKey == null) origin else from == null,favorites && origin)
                         }
                     },weight())
@@ -361,11 +1225,13 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     }
 
     private fun update() {
-        prefs.edit().putString("from",from?.key).putString("to",to?.key).apply()
+        if (via == from || via == to) via = null
+        prefs.edit().putString("via",via?.key).putString("from",from?.key).putString("to",to?.key).apply()
         val a = from
         val b = to
-        val route = if (a != null && b != null) net.route(a,b,mode) else null
-        map.path = route?.path ?: listOfNotNull(a,b)
+        val blocked = data.active().map { it.key }.toSet()
+        val route = if (a != null && b != null) net.available(a,b,mode,blocked,via) else null
+        map.path = route?.path ?: if (a!=null && b!=null) emptyList() else listOfNotNull(a,b)
         map.invalidate()
         map.post { if (map.path.isEmpty()) map.overview() else map.fit() }
         card.removeAllViews()
@@ -389,11 +1255,13 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             isEnabled = route != null
         },dp(48),-2)
         field(b,false)
-        if (a != null || b != null) row.addView(button("×",23) { from = null; to = null; update() }.apply {
+        if (a != null || b != null) row.addView(button("×",23) { from = null; to = null; via = null; update() }.apply {
             contentDescription = str(R.string.map_clear)
         },dp(48),-2)
         card.addView(row,-1,-2)
+        via?.let { v -> card.addView(button("Через "+v.name+"   ×",14) { via = null; update() },-1,-2) }
         if (route == null) {
+            if (a!=null && b!=null) card.addView(label("Маршрут недоступен с учётом закрытий",14,p.accent))
             val quick = LinearLayout(context)
             for ((key,name) in places()) {
                 val place = saved(key)
@@ -423,12 +1291,15 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         },-1,-2)
         card.addView(button(modes[mode.ordinal]+"  ▾",14) {
             val options = column()
+            options.addView(button("Через станцию…") { searchPlace("via") })
             for (option in MetroNetwork.Mode.values()) {
-                val trip = net.route(path.first(),path.last(),option)
+                val trip = net.available(path.first(),path.last(),option,data.active().map { it.key }.toSet(),via) ?: continue
                 val caption = context.getString(R.string.map_summary,trip.minutes,trip.path.size-1-trip.changes.count {
                     trip.path[it].line != trip.path[it-1].line
                 },trip.changes.size)
-                options.addView(button(modes[option.ordinal]+"\n"+caption,14) {
+                options.addView(button(modes[option.ordinal]+"\n"+caption+
+                    "\n≈ "+TravelRules.fare(trip,data.rate()).total+" ₽  ·  %.1f км".format(trip.path.zipWithNext().sumOf { (u,v) ->
+                        kotlin.math.hypot((u.x-v.x).toDouble(),(u.y-v.y).toDouble()) } / 100),14) {
                     opened?.dismiss()
                     mode = option
                     update()
@@ -440,23 +1311,82 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             menu(tr("Варианты маршрута","Route options"),ScrollView(context).apply { addView(options) },android.R.string.cancel).show()
         }.apply { setTextColor(p.accent) },-1,-2)
         card.addView(button(str(R.string.map_show)) {
+            if (blocked != data.active().map { it.key }.toSet()) {
+                update()
+                Toast.makeText(context,"Изменились ограничения. Маршрут пересчитан.",Toast.LENGTH_LONG).show()
+                return@button
+            }
             remember(path.first(),path.last())
             val details = column()
+            details.addView(button(tr("Начать поездку","Start trip")) { ride(route) }.apply {
+                background = p.shape(p.selection)
+                setTextColor(p.accent)
+            },-1,-2)
+            val actions = LinearLayout(context)
+            actions.addView(button(tr("Прибыть к","Arrive by"),14) { planner(route.minutes) },weight())
+            actions.addView(button(tr("Поделиться","Share"),14) { share(path,info) },weight())
+            actions.addView(button("PNG",14) { saveMap() },weight())
+            details.addView(actions,-1,-2)
+            details.addView(button("Пешком до и после метро",15) { walking(route) })
+            val price = data.rate()
+            val fare = TravelRules.fare(route,price)
+            val zone = if (fare.outer) tr("Пригород","Suburban") else tr("Центральная","Central")
+            details.addView(label("Тройка · "+zone+" · ≈ "+fare.total+" ₽ · "+fare.payments+tr(" опл."," payments"),14,p.muted))
+            details.addView(label(tr("Кошелёк · ${price.start} · без льгот и повторного входа",
+                "Wallet · ${price.start} · no discounts or re-entry"),12,p.muted))
+            val exitKey = "exit:"+path.last().key
+            prefs.getString(exitKey,null)?.let { number ->
+                details.addView(button(tr("Выход №","Exit №")+number+tr(" · Сбросить"," · Reset"),14) {
+                    prefs.edit().remove(exitKey).apply()
+                    opened?.dismiss()
+                    update()
+                },-1,-2)
+            }
             path.forEachIndexed { i,s ->
                 if (i in route.changes && path[i-1].line != s.line ||
                     i+1 in route.changes && path[i+1].line == s.line) {
-                    details.addView(label(str(R.string.map_change),14,p.accent).apply {
+                    val change = if (i > 0 && i in route.changes && path[i-1].line != s.line) {
+                        val minutes = (route.times[i]-route.times[i-1]+59)/60
+                        path[i-1].line+" → "+s.line+" · ≈ "+minutes+tr(" мин пешком"," min walk")
+                    } else tr("Смена поезда","Change trains")
+                    details.addView(label(str(R.string.map_change)+" · "+change,14,p.accent).apply {
                         setPadding(dp(12),dp(8),dp(12),dp(8))
                         background = p.shape(p.selection,10)
                     },-1,-2)
                 }
                 details.addView(station(s,if (i == 0 || i in route.changes) s.title else null).apply {
-                    setOnClickListener { stationInfo(s) }
+                    setOnClickListener { stationInfo(s,path.getOrNull(i-1)) }
                 },-1,-2)
-                if (i > 0 && i+1 in route.changes && s.key in listOf("1/Лубянка","1/Охотный ряд") && path[i-1].line == s.line) {
-                    details.addView(label(tr("Для перехода удобнее середина поезда","Use the middle cars for the transfer"),14,p.accent))
+                val next = path.getOrNull(i+1)
+                if (next!=null && (i==0 || i in route.changes)) {
+                    timetable[s.key to next.key]?.let { times ->
+                        details.addView(label(tr("Первый / последний · ","First / last · ")+times,13,p.muted))
+                    }
                 }
+                if (next!=null && s.line!=next.line) {
+                    val note = transferNote(s,next)
+                    if (note.isNotEmpty()) details.addView(label(note,14,p.muted))
+                }
+                val arriving = i > 0 && path[i-1].line == s.line
+                if (arriving && (next == null || next.line != s.line)) {
+                    val hint = carHint(s,path[i-1],next)
+                    for (line in hint.lines().filter { it.isNotBlank() }) {
+                        details.addView(label(line,14,p.accent))
+                        val part = when (line.substringBefore("  ")) {
+                            tr("≈ Первые вагоны","≈ Front cars") -> 'F'
+                            tr("≈ Последние вагоны","≈ Rear cars") -> 'B'
+                            tr("Вагон неизвестен","Car unknown") -> 'U'
+                            else -> 'M'
+                        }
+                        if (part != 'U') details.addView(train(part),-1,dp(26))
+                    }
+                } else if (next == null && map.city.exits[s.id].isNotBlank()) {
+                    details.addView(label(tr("Выходы · ","Exits · ")+map.city.exits[s.id],14,p.accent))
+                }
+                val note = accessNote(s)
+                if (note.isNotBlank() && (next == null || s.key == "D3/Малино")) details.addView(label(note,14))
             }
+            details.addView(label(estimateNote,13,p.muted))
             details.addView(label((warning.trim()+" "+str(R.string.map_estimate)).trim(),14,p.muted).apply {
                 setPadding(0,dp(12),0,dp(8))
             })

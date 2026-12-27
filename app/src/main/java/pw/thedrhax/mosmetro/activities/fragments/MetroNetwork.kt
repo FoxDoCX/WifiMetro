@@ -16,7 +16,7 @@ class MetroNetwork(input: InputStream) {
     data class Leg(val a: Stop, val b: Stop, val seconds: Int) {
         val transfer = a.line != b.line
     }
-    data class Route(val path: List<Stop>, val minutes: Int, val changes: Set<Int>)
+    data class Route(val path: List<Stop>, val minutes: Int, val changes: Set<Int>, val times: List<Int>)
 
     val stops = mutableListOf<Stop>()
     val legs = mutableListOf<Leg>()
@@ -43,19 +43,37 @@ class MetroNetwork(input: InputStream) {
         keys = stops.associateWith { norm(it.name) + " " + norm(it.title) + " " + norm(it.line) }
     }
 
+    private val landmarks = mapOf(
+        "Охотный ряд" to "красная площадь кремль гум манежная площадь",
+        "Кропоткинская" to "храм христа спасителя пушкинский музей",
+        "Третьяковская" to "третьяковская галерея лаврушинский переулок",
+        "Баррикадная" to "московский зоопарк",
+        "Спортивная" to "лужники новодевичий монастырь",
+        "ВДНХ" to "выставка достижений народного хозяйства музей космонавтики",
+        "Комсомольская" to "ленинградский вокзал казанский вокзал ярославский вокзал",
+        "Курская" to "курский вокзал", "Киевская" to "киевский вокзал",
+        "Павелецкая" to "павелецкий вокзал аэроэкспресс домодедово",
+        "Белорусская" to "белорусский вокзал аэроэкспресс шереметьево",
+        "Савёловская" to "савёловский вокзал", "Аэропорт Внуково" to "аэропорт внуково vko",
+        "Парк Победы" to "поклонная гора музей победы")
+    fun landmark(s: Stop) = landmarks[s.name].orEmpty()
     fun search(query: String): List<Stop> {
         val q = norm(query)
-        return sorted.filter { keys.getValue(it).contains(q) }.sortedBy { !keys.getValue(it).startsWith(q) }
+        return sorted.filter { keys.getValue(it).contains(q) || (q.length >= 3 && norm(landmark(it)).contains(q)) }.sortedBy { !keys.getValue(it).startsWith(q) }
     }
 
     // Entering Kievskaya from one western branch requires changing trains for the other.
-    private data class State(val stop: Stop, val branch: String = "", val boarding: Boolean = true)
+    private data class State(val stop: Stop, val branch: String = "", val boarding: Boolean = true, val visited: Boolean = false)
     enum class Mode { FAST, FEW_CHANGES, LESS_WALK }
     fun adjacent(stop: Stop) = links.getValue(stop).toList()
     private data class Visit(val state: State, val time: Int, val score: Long)
     @JvmOverloads
-    fun route(from: Stop, to: Stop, mode: Mode = Mode.FAST): Route {
-        val start = State(from)
+    fun route(from: Stop, to: Stop, mode: Mode = Mode.FAST): Route =
+        requireNotNull(available(from,to,mode,emptySet()))
+    @JvmOverloads fun available(from: Stop,to: Stop,mode: Mode,blocked: Set<String>,via: Stop? = null): Route? {
+        if (from.key in blocked || to.key in blocked) return null
+        val start = State(from,visited = via == null || from == via)
+        val elapsed = mutableMapOf(start to 0)
         val queue = PriorityQueue<Visit>(compareBy { it.score })
         val best = mutableMapOf(start to 0L)
         val previous = mutableMapOf<State,State>()
@@ -63,21 +81,22 @@ class MetroNetwork(input: InputStream) {
         while (queue.isNotEmpty()) {
             val (here,time,score) = queue.remove()
             if (score != best[here]) continue
-            if (here.stop == to) {
+            if (here.stop == to && here.visited) {
                 val states = generateSequence(here) { previous[it] }.toList().asReversed()
                 val path = states.map { it.stop }
                 val changes = (1 until path.size).filter {
                     path[it].line != path[it-1].line || switch(states[it-1],path[it])
                 }.toSet()
-                return Route(path,(time+59)/60,changes)
+                return Route(path,(time+59)/60,changes,states.map { elapsed.getValue(it) })
             }
             for (leg in links.getValue(here.stop)) {
+                if (leg.b.key in blocked) continue
                 val branch = when {
                     leg.b.key == "4/Киевская" && western(leg.a) -> leg.a.name
                     leg.b.key == "D4/Солнечная" -> leg.a.name
                     else -> ""
                 }
-                val next = State(leg.b,branch,leg.transfer)
+                val next = State(leg.b,branch,leg.transfer,here.visited || leg.b == via)
                 val wait = when {
                     leg.transfer -> 0
                     leg.b.key == "D4/Новопеределкино" -> 2400
@@ -93,13 +112,14 @@ class MetroNetwork(input: InputStream) {
                 }
                 val cost = score + leg.seconds + wait + 1_000_000_000L * priority
                 if (cost < (best[next] ?: Long.MAX_VALUE)) {
+                    elapsed[next] = total
                     previous[next] = here
                     best[next] = cost
                     queue.add(Visit(next,total,cost))
                 }
             }
         }
-        error("Disconnected network")
+        return null
     }
 
     private fun western(s: Stop) = s.key == "4/Студенческая" || s.key == "4/Деловой центр"

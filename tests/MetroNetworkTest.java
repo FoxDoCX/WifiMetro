@@ -1,5 +1,6 @@
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork;
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop;
+import pw.thedrhax.mosmetro.activities.fragments.TravelRules;
 import java.io.*;
 import java.util.*;
 
@@ -21,6 +22,69 @@ public class MetroNetworkTest {
     public static void main(String[] args) throws Exception {
         net = new MetroNetwork(new FileInputStream(args[0]));
         var stops = net.getStops();
+        var via = net.available(stops.get(0), stops.get(3), MetroNetwork.Mode.FAST, Set.of(), stops.get(5));
+        assert via != null && via.getPath().contains(stops.get(5));
+        assert via.getPath().get(via.getPath().size()-1).equals(stops.get(3));
+        assert net.available(stops.get(0), stops.get(3), MetroNetwork.Mode.FAST, Set.of(stops.get(5).getKey()), stops.get(5)) == null;
+        assert net.available(stops.get(0), stops.get(3), MetroNetwork.Mode.FAST, Set.of(), stops.get(0))
+            .equals(net.available(stops.get(0), stops.get(3), MetroNetwork.Mode.FAST, Set.of()));
+        var input = pw.thedrhax.mosmetro.activities.fragments.MapDownload.INSTANCE;
+        assert input.valid("https://example.org/metro.wmap");
+        assert !input.valid("http://example.org/metro.wmap");
+        assert !input.valid("https://example.org/file.apk");
+        assert !input.valid("https://x:y@example.org/metro.wmap");
+        assert !input.valid("https://example.org/metro.wmap?query");
+        assert input.read(new ByteArrayInputStream(new byte[4000000]),4000000).length==4000000;
+        try {
+            input.read(new ByteArrayInputStream(new byte[4000001]),4000000);
+            throw new AssertionError("oversize accepted");
+        } catch (IllegalArgumentException expected) { }
+        System.out.println("Map download URL + size boundary OK");
+        var rules = TravelRules.INSTANCE;
+        for (String name: List.of("D1/Сетунь","D1/Марк","D2/Остафьево","D2/Волоколамская","D3/Ховрино","D3/Ухтомская","D4/Реутов","D4/Внуково","D4/Новопеределкино"))
+            assert !rules.suburban(stop(name));
+        for (String name: List.of("D1/Лобня","D2/Подольск","D3/Ипподром","D4/Железнодорожная"))
+            assert rules.suburban(stop(name));
+        assert rules.window(stop("D3/Ипподром"),stop("D3/Ховрино"))==120;
+        assert rules.window(stop("D3/Ховрино"),stop("D3/Ипподром"))==90;
+        var jan = java.time.LocalDate.of(2027,1,1);
+        var rate = new TravelRules.Rate(jan.minusYears(1),75,102,90,120,null);
+        var future = new TravelRules.Rate(jan,80,110,90,120,null);
+        assert rules.active(List.of(rate,future),java.time.Instant.parse("2026-12-31T20:59:59Z"))==rate;
+        assert rules.active(List.of(rate,future),java.time.Instant.parse("2026-12-31T21:00:00Z"))==future;
+        assert net.available(stops.get(0),stops.get(1),MetroNetwork.Mode.FAST,Set.of(stops.get(1).getKey()))==null;
+        assert input.valid("https://example.org/updates/manifest.json");
+        var ride = List.of(stop("D3/Ипподром"),stop("D3/Ховрино"),stop("2/Ховрино"));
+        assert rules.fare(new MetroNetwork.Route(ride,120,Set.of(2),List.of(0,6900,7200)),rate).getTotal()==102;
+        assert rules.fare(new MetroNetwork.Route(ride,121,Set.of(2),List.of(0,6900,7201)),rate).getTotal()==177;
+        assert rules.trainTimes(List.of("05:40","05:42","01:15","01:16"),true).equals("05:40–05:42 / 01:15–01:16");
+        System.out.println("Zone boundaries, time windows and train ranges OK");
+        assert net.search("Красная площадь").get(0).getName().equals("Охотный ряд");
+        long[] now = {5000};
+        var timer = new pw.thedrhax.mosmetro.activities.fragments.TripClock(Arrays.asList(0,80,200), () -> now[0]);
+        now[0]+=80000;
+        assert timer.getIndex()==1;
+        timer.toggle();
+        now[0]+=300000;
+        assert timer.getElapsed()==80;
+        timer.jump(0);
+        timer.toggle();
+        assert timer.getElapsed()==0;
+        timer.jump(12);
+        assert timer.getElapsed()==200;
+        timer.jump(1);
+        timer.toggle(); timer.toggle();
+        now[0]+=1000;
+        assert timer.getElapsed()==81;
+        assert timer.getActiveSeconds()==81;
+        for (int k=0;k<stops.size();k++) {
+            var trip = net.route(stops.get(k),stops.get((k+130)%stops.size()),MetroNetwork.Mode.FAST);
+            var times = trip.getTimes();
+            assert times.size()==trip.getPath().size() && times.get(0)==0;
+            assert (times.get(times.size()-1)+59)/60==trip.getMinutes();
+            for (int t=1;t<times.size();t++) assert times.get(t)>times.get(t-1);
+        }
+        System.out.println("448 timelines + timer controls + landmark OK");
         assert stops.size() == 448;
         assert stops.stream().map(Stop::getKey).distinct().count() == stops.size();
         assert stops.stream().map(Stop::getLine).distinct().count() == 21;

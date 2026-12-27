@@ -1,0 +1,2 @@
+entrances.tsv © OpenStreetMap contributors, ODbL 1.0. Numbered exits. Local metres east and south of 55.755, 37.62.
+https://www.openstreetmap.org/copyright

@@ -5,12 +5,12 @@ import android.view.*
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
 import kotlin.math.*
 
-internal class MetroCanvas(private val p: MetroUi.Palette, private val net: MetroNetwork,
+internal class MetroCanvas(private val p: MetroUi.Palette, private val net: MetroNetwork, pack: MapPack,
                            private val select: (Stop) -> Unit) : View(p.c) {
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val paper = Color.parseColor(if (p.dark) "#101c29" else "#fafafa")
-    val city = MetroBackdrop(p.dark,context.assets.open("city.bin"),net.stops.size)
+    private val paper = Color.parseColor(if (p.oled) "#000000" else if (p.dark) "#101c29" else "#fafafa")
+    val city = MetroBackdrop(p.dark,pack.open(context,"city.bin"),net.stops.size)
     private val rings = mapOf("5" to RectF(-311f,-296f,281f,296f),
         "11" to RectF(-1028f,-540f,672f,1160f), "14" to RectF(-845f,-1044f,825f,626f))
     private val oval = RectF()
@@ -23,6 +23,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         cy -= 30*d/scale
         invalidate()
     }
+    var labelScale = context.getSharedPreferences("metro",0).getInt("font",100)/100f
     var transparency = 35
         set(value) {
             field = value.coerceIn(0,100)
@@ -50,7 +51,27 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     private val boxes = Array(3*net.stops.size+4) { RectF() }
     private val occupied = ArrayList<RectF>(boxes.size)
     private val labels = mutableMapOf<Stop,RectF>()
+    private var visibleEdges = Int.MAX_VALUE
+    private var reveal: android.animation.ValueAnimator? = null
     var path = emptyList<Stop>()
+        set(value) {
+            if (field == value) return
+            field = value
+            reveal?.cancel()
+            visibleEdges = Int.MAX_VALUE
+            if (value.size > 2 && isAttachedToWindow) {
+                reveal = android.animation.ValueAnimator.ofInt(1,value.lastIndex).apply {
+                    duration = (value.size*55L).coerceIn(350,1100)
+                    addUpdateListener { visibleEdges = it.animatedValue as Int; invalidate() }
+                    start()
+                }
+            }
+        }
+    override fun onDetachedFromWindow() {
+        reveal?.end()
+        motion?.cancel()
+        super.onDetachedFromWindow()
+    }
     private fun x(s: Stop) = width/2f + (worldX(s)-cx)*scale
     private fun y(s: Stop) = height/2f + (worldY(s)-cy)*scale
     private fun color(s: Stop) = if (!p.dark) s.color else s.color or 0x303030
@@ -82,6 +103,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     })
     override fun performClick(): Boolean { super.performClick(); return true }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        motion?.cancel()
         pinch.onTouchEvent(event)
         gestures.onTouchEvent(event)
         return true
@@ -97,6 +119,28 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         cx += (fx-width/2f)*(1/old-1/scale)
         cy += (fy-height/2f)*(1/old-1/scale)
         constrain()
+    }
+    private var motion: android.animation.ValueAnimator? = null
+    fun animateFit() {
+        motion?.cancel()
+        val x0 = cx
+        val y0 = cy
+        val z0 = scale
+        fit()
+        val x1 = cx
+        val y1 = cy
+        val z1 = scale
+        motion = android.animation.ValueAnimator.ofFloat(0f,1f).apply {
+            duration = 300
+            addUpdateListener {
+                val v = it.animatedFraction
+                cx = x0+(x1-x0)*v
+                cy = y0+(y1-y0)*v
+                scale = z0+(z1-z0)*v
+                invalidate()
+            }
+            start()
+        }
     }
     fun fit() {
         val points = path.ifEmpty { net.stops }
@@ -117,7 +161,46 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
         if (path.isNotEmpty() && w > 0 && h > 0) fit()
     }
+    private var anchor: Stop? = null
+    private var offsetX = 0f
+    private var offsetY = 0f
+    private var accuracy = 0f
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun position(loc: android.location.Location?,center: Boolean): String {
+        anchor = null
+        invalidate()
+        if (loc==null) return ""
+        val east = ((loc.longitude-37.62)*6250).toFloat()
+        val south = ((55.755-loc.latitude)*11100).toFloat()
+        val nearest = net.stops.minByOrNull { hypot(east-it.x,south-it.y) } ?: return ""
+        offsetX = east-nearest.x
+        offsetY = south-nearest.y
+        val distance = hypot(offsetX,offsetY)*10
+        if (distance>15000) return "Вы за пределами схемы метро"
+        anchor = nearest
+        accuracy = loc.accuracy
+        if (center) {
+            motion?.cancel()
+            cx = worldX(nearest)+offsetX
+            cy = worldY(nearest)+offsetY
+            scale = (min(width,height)*4f/max(accuracy,distance)).coerceIn(.08f*d,1.25f*d)
+        }
+        return "Ближайшая станция · "+nearest.name+" ≈ "+distance.roundToInt()+" м · точность ±"+
+            accuracy.roundToInt()+" м"+if (city.diagram) " · на схеме приблизительно" else ""
+    }
     override fun onDraw(canvas: Canvas) {
+        drawNetwork(canvas)
+        val s = anchor ?: return
+        val px = x(s)+offsetX*scale
+        val py = y(s)+offsetY*scale
+        dot.color = 0x302C87FF
+        canvas.drawCircle(px,py,(accuracy*scale/10).coerceIn(16*d,120*d),dot)
+        dot.color = Color.WHITE
+        canvas.drawCircle(px,py,9*d,dot)
+        dot.color = 0xff1269dc.toInt()
+        canvas.drawCircle(px,py,6*d,dot)
+    }
+    private fun drawNetwork(canvas: Canvas) {
         canvas.drawColor(paper)
         city.draw(canvas,width/2f-cx*scale,height/2f-cy*scale,scale,d,100-transparency)
         val compact = scale < .21f*d
@@ -169,7 +252,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             canvas.drawPath(segment,paint)
         }
         net.legs.forEach { stroke(it.a,it.b,false) }
-        path.zipWithNext { a,b -> stroke(a,b,true) }
+        for (i in 1..min(path.lastIndex,visibleEdges)) stroke(path[i-1],path[i],true)
         paint.style = Paint.Style.FILL
         labels.clear()
         occupied.clear()
@@ -231,7 +314,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             if (labels.keys.any { it.name == s.name && hypot(x(it)-x(s),y(it)-y(s)) < 85*d }) continue
             val end = s == path.firstOrNull() || s == path.lastOrNull()
             paint.typeface = if (s in path) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            paint.textSize = (if (end) 15 else if (s in path) 14 else if (compact) 11 else 12)*d
+            paint.textSize = (if (end) 15 else if (s in path) 14 else if (compact) 11 else 12)*d*labelScale
             val w = paint.measureText(s.name)
             val gap = if (end) 18*d else 8*d
             for (side in 0..3) {

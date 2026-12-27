@@ -1,0 +1,38 @@
+name: Travel data review
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+    - cron: '32 2 * * *'
+    - cron: '41 3 * * 1'
+    - cron: '51 4 1 * *'
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check source pages
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          case "$SCHEDULE" in
+            "17 */6 * * *") group=closures ;;
+            "32 2 * * *") group=daily ;;
+            "41 3 * * 1") group=weekly ;;
+            "51 4 1 * *") group=monthly ;;
+            *) group=all ;;
+          esac
+          python3 tools/review_sources.py test
+          python3 tools/review_sources.py "$group"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: travel-data-review
+          path: review/*.json
+          retention-days: 14
+          if-no-files-found: error

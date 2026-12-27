@@ -24,6 +24,9 @@ public final class ThemeUtils {
     private ThemeUtils() {}
 
     public static boolean isDark(@NonNull Context context) {
+        if (context.getSharedPreferences("metro",0).getBoolean("autoTheme",false)) {
+            return (context.getResources().getConfiguration().uiMode & 0x30) == 0x20;
+        }
         return PreferenceManager.getDefaultSharedPreferences(context)
                 .getBoolean(PREF_DARK_THEME, false);
     }
@@ -42,6 +45,7 @@ public final class ThemeUtils {
     public static boolean toggle(@NonNull Activity activity) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
         boolean next = !prefs.getBoolean(PREF_DARK_THEME, false);
+        activity.getSharedPreferences("metro",0).edit().putBoolean("autoTheme",false).apply();
         prefs.edit().putBoolean(PREF_DARK_THEME, next).commit();
         activity.recreate();
         return next;

@@ -7,6 +7,9 @@
         android:persistent="false"
         android:selectable="false" />
 
+    <Preference android:key="metro_board" android:layout="@layout/metro_board"
+        android:persistent="false" android:selectable="false" />
+
     <PreferenceCategory android:key="metro_quick" android:title="@string/pref_category_quick">
         <CheckBoxPreference
             android:key="pref_autoconnect"
@@ -63,6 +66,14 @@
                 android:targetPackage="pw.thedrhax.mosmetro"
                 android:targetClass="pw.thedrhax.mosmetro.activities.ShortcutDialog" />
         </Preference>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:key="metro_tools" android:title="Инструменты">
+        <Preference android:key="tool_updates" android:title="Обновление данных"
+            android:summary="Карта, тарифы, расписание, пересадки и закрытия" android:iconSpaceReserved="false" />
+        <Preference android:key="tool_location" android:title="Моё местоположение"
+            android:summary="Показать на карте метро" android:iconSpaceReserved="false" />
+        <Preference android:key="tool_tools" android:title="Все инструменты карты" android:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory

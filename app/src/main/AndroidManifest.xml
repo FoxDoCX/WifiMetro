@@ -4,6 +4,8 @@
     android:installLocation="auto"
     android:targetSandboxVersion="1">
 
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -219,5 +221,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <receiver android:name=".activities.fragments.Journey" android:exported="false"/>
+        <activity android:name=".activities.fragments.TravelFiles" android:exported="false" android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
+        <receiver android:name=".activities.fragments.TravelWidget" android:exported="false" android:label="WifiMetro · Маршруты">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/travel_widget"/>
+        </receiver>
     </application>
 </manifest>

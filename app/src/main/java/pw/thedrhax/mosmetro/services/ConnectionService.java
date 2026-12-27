@@ -89,13 +89,17 @@ public class ConnectionService extends Service {
     }
 
     // Listener.set holds this same monitor. Cancellation wakes the worker immediately.
+    private boolean validationLost;
     private boolean waitForCheck() {
         synchronized (running) {
             long deadline = android.os.SystemClock.elapsedRealtime()
                     + Math.max(1L, pref_internet_check_interval) * 1000L;
             while (running.get()) {
                 long left = deadline - android.os.SystemClock.elapsedRealtime();
-                if (pref_internet_check && left <= 0) return true;
+                if (pref_internet_check && (left <= 0 || validationLost)) {
+                    validationLost = false;
+                    return true;
+                }
                 try {
                     running.wait(pref_internet_check ? left : 0L);
                 } catch (InterruptedException interrupted) {
@@ -240,8 +244,26 @@ public class ConnectionService extends Service {
 
         // Stop when Wi-Fi goes away (replaces DISCONNECTED handling of NetworkReceiver)
         wifiCallback = new ConnectivityManager.NetworkCallback() {
+            private Network validated;
+            @Override
+            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                if (!network.equals(sessionNetwork)) return;
+                boolean ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                if (ok == network.equals(validated)) return;
+                validated = ok ? network : null;
+                StatusWidget.updateAll(ConnectionService.this);
+                if (!ok && phase == ConnectionPhase.MONITORING && pref_internet_check) {
+                    synchronized (running) {
+                        validationLost = true;
+                        running.notifyAll();
+                    }
+                }
+            }
+
             @Override
             public void onLost(@NonNull Network network) {
+                if (network.equals(validated)) validated = null;
+                StatusWidget.updateAll(ConnectionService.this);
                 checkHandover();
             }
 
@@ -320,10 +342,11 @@ public class ConnectionService extends Service {
         switch (result) {
             case CONNECTED:
             case ALREADY_CONNECTED:
+                boolean problemsOnly = settings.getBoolean("metro_problems_only",false);
                 boolean enabled = pref_notify_foreground;
                 enabled |= settings.getBoolean("pref_notify_success", true);
 
-                if (!enabled || (from_debug && !pref_manual_connection_monitoring)) {
+                if ((problemsOnly && (from_shortcut && !pref_manual_connection_monitoring)) || !enabled || (from_debug && !pref_manual_connection_monitoring)) {
                     notify.hide();
                     break;
                 }
@@ -340,6 +363,7 @@ public class ConnectionService extends Service {
                     notify.locked(false);
                 }
 
+                if (problemsOnly) notify.setSilent(true);
                 notify.title(getString(R.string.notification_success))
                         .text(getString(R.string.notification_success_log))
                         .icon(R.drawable.ic_notification_success_colored,
@@ -367,7 +391,7 @@ public class ConnectionService extends Service {
                         .text(getString(R.string.notification_error_log))
                         .icon(R.drawable.ic_notification_error_colored,
                               R.drawable.ic_notification_error)
-                        .enabled(!from_debug && settings.getBoolean("pref_notify_fail", false))
+                        .enabled(!from_debug && (settings.getBoolean("pref_notify_fail", false) || settings.getBoolean("metro_problems_only", false)))
                         .channel(Notify.CHANNEL_RESULT)
                         .id(2).locked(false).show();
                 break;
@@ -378,7 +402,7 @@ public class ConnectionService extends Service {
                         .text(getString(R.string.notification_error_log))
                         .icon(R.drawable.ic_notification_register_colored,
                               R.drawable.ic_notification_register)
-                        .enabled(!from_debug && settings.getBoolean("pref_notify_fail", false))
+                        .enabled(!from_debug && (settings.getBoolean("pref_notify_fail", false) || settings.getBoolean("metro_problems_only", false)))
                         .channel(Notify.CHANNEL_RESULT)
                         .id(2).locked(false).show();
                 break;
@@ -389,6 +413,7 @@ public class ConnectionService extends Service {
         }
 
         // Return to defaults: a disabled builder would skip startForeground() on the next start
+        notify.setSilent(false);
         notify.id(1)
                 .enabled(true)
                 .channel(Notify.CHANNEL_ID)

@@ -196,6 +196,11 @@ public class SettingsActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 3232 || requestCode == 3233) return;
+        if (requestCode == 3234) {
+            requestStartupNotifications();
+            return;
+        }
         if (requestCode == 3) return;
         if (permissions.length == 0 || grantResults.length == 0) return;
         if (pref_autoconnect == null || pref_autoconnect_service == null) return;
@@ -281,8 +286,14 @@ public class SettingsActivity extends AppCompatActivity {
         pu = new PermissionUtils(this);
         settings = PreferenceManager.getDefaultSharedPreferences(this);
 
-        if (Build.VERSION.SDK_INT >= 33 && !pu.isNotificationsGranted()) {
-            pu.requestNotifications(this, 3);
+        if (savedInstanceState == null && !settings.getBoolean("mapLocationAsked", false)
+                && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            settings.edit().putBoolean("mapLocationAsked", true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION}, 3234);
+        } else if (savedInstanceState == null) {
+            requestStartupNotifications();
         }
 
         FragmentManager fmanager = getSupportFragmentManager();
@@ -388,6 +399,12 @@ public class SettingsActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= 28) location_permission_setup();
         if (getIntent() != null && ACTION_MIDSESSION.equals(getIntent().getAction())) {
             midsession_dialog();
+        }
+    }
+
+    private void requestStartupNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && !pu.isNotificationsGranted() && !isFinishing()) {
+            pu.requestNotifications(this, 3);
         }
     }
 

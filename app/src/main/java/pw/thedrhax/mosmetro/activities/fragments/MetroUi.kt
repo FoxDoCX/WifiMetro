@@ -22,8 +22,12 @@ object MetroUi {
         val dark = ThemeUtils.isDark(c)
         val ink = c.getColor(if (dark) R.color.textPrimaryDarkTheme else R.color.textPrimary)
         val muted = c.getColor(if (dark) R.color.textSecondaryDarkTheme else R.color.textSecondary)
-        val accent = c.getColor(if (dark) R.color.colorAccentDarkTheme else R.color.colorAccent)
-        val surface = c.getColor(if (dark) R.color.bgSurfaceDarkTheme else R.color.bgSurface)
+        private val prefs = c.getSharedPreferences("metro",0)
+        val oled = dark && prefs.getBoolean("oled",false)
+        val accent = if (android.os.Build.VERSION.SDK_INT >= 31 && prefs.getBoolean("dynamic",false))
+            c.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
+            else c.getColor(if (dark) R.color.colorAccentDarkTheme else R.color.colorAccent)
+        val surface = if (oled) android.graphics.Color.BLACK else c.getColor(if (dark) R.color.bgSurfaceDarkTheme else R.color.bgSurface)
         val selection = if (dark) 0xff153C38.toInt() else c.getColor(R.color.colorAccentSoft)
         fun dp(n: Int) = (n*c.resources.displayMetrics.density).toInt()
         fun shape(color: Int, radius: Int = 14) = GradientDrawable().apply {
@@ -38,6 +42,7 @@ object MetroUi {
         f.setDivider(null)
         list.setPadding(p.dp(16), p.dp(4), p.dp(16), p.dp(16))
         list.clipToPadding = false
+        list.scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
         list.addOnChildAttachStateChangeListener(object: RecyclerView.OnChildAttachStateChangeListener {
             override fun onChildViewDetachedFromWindow(v: View) {}
             override fun onChildViewAttachedToWindow(v: View) {
@@ -98,10 +103,25 @@ object MetroUi {
             panel.visibility = if (index == 1) View.VISIBLE else View.GONE
             (f.requireActivity() as androidx.appcompat.app.AppCompatActivity).supportActionBar
                 ?.setTitle(if (index == 1) R.string.map_title else R.string.app_name)
+            if (index == 1 && panel.childCount > 0 && (panel.getChildAt(0) as MetroPanel).stale()) panel.removeAllViews()
             if (index == 1 && panel.childCount == 0) panel.addView(MetroPanel(p))
             if (index == 2) {
                 stats.removeAllViews()
                 stats.addView(week(p).apply {
+                    addView(TextView(c).apply {
+                        setTextColor(p.ink)
+                        textSize = 16f
+                        text = "Мои поездки\n\n"+TripStats.summary(c)
+                        setPadding(0,p.dp(20),0,p.dp(12))
+                    })
+                    addView(Button(c).apply {
+                        text = "Очистить статистику поездок"
+                        setOnClickListener {
+                            android.app.AlertDialog.Builder(c).setMessage("Удалить счётчики поездок за всё время?")
+                                .setNegativeButton(android.R.string.cancel,null)
+                                .setPositiveButton(android.R.string.ok) { _,_ -> TripStats.clear(c); select(2) }.show()
+                        }
+                    })
                     addView(Button(c).apply {
                         setText(R.string.m3_history)
                         setOnClickListener {
@@ -112,8 +132,8 @@ object MetroUi {
                 })
                 stats.scrollTo(0,0)
             }
-            for (key in listOf("metro_status","metro_quick")) pref(key).isVisible = index == 0
-            for (key in listOf("pref_category_main","metro_about")) pref(key).isVisible = index == 3
+            for (key in listOf("metro_status","metro_board","metro_quick")) pref(key).isVisible = index == 0
+            for (key in listOf("metro_tools","pref_category_main","metro_about")) pref(key).isVisible = index == 3
             buttons.forEachIndexed { i,b ->
                 val selected = i == index
                 val color = if (selected) p.accent else p.muted
@@ -126,8 +146,31 @@ object MetroUi {
                 b.setCompoundDrawablesWithIntrinsicBounds(null,icon,null,null)
             }
         }
+        for (key in listOf("updates","location","tools")) {
+            pref("tool_"+key).setOnPreferenceClickListener {
+                select(1)
+                (panel.getChildAt(0) as MetroPanel).shortcut(key)
+                true
+            }
+        }
         buttons.forEachIndexed { i,b -> b.setOnClickListener { select(i) } }
-        select(initial)
+        f.listView.addOnChildAttachStateChangeListener(object: RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewDetachedFromWindow(v: View) {}
+            override fun onChildViewAttachedToWindow(v: View) {
+                val box = v.findViewById<LinearLayout>(R.id.metro_board) ?: return
+                Board.fill(box,p) { key ->
+                    select(1)
+                    (panel.getChildAt(0) as MetroPanel).shortcut(key)
+                }
+            }
+        })
+        val intent = f.requireActivity().intent
+        val shortcut = intent.getStringExtra("metroQuick")
+        intent.removeExtra("metroQuick")
+        if (shortcut in listOf("home","office","stars","tools","updates","search","help")) {
+            select(1)
+            (panel.getChildAt(0) as MetroPanel).post { (panel.getChildAt(0) as MetroPanel).shortcut(shortcut!!) }
+        } else select(initial)
         return root
     }
 

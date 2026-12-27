@@ -37,13 +37,16 @@ public class StatusWidget extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.status_widget);
         ConnectionHistory.Entry last = new ConnectionHistory(context).last();
 
+        String stamp = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date());
+        views.setTextViewText(R.id.status_title,
+                pw.thedrhax.mosmetro.activities.fragments.TravelWidget.wifi(context) + " · " + stamp);
         if (last == null) {
             views.setTextViewText(R.id.status_text, context.getString(R.string.widget_status_idle));
         } else {
-            String when = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(last.timestamp));
+            String when = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(last.timestamp));
             String line = last.isSuccess()
-                    ? context.getString(R.string.widget_status_ok, last.ssid)
-                    : context.getString(R.string.widget_status_fail, last.ssid);
+                    ? context.getString(R.string.widget_status_ok, "Wi-Fi")
+                    : context.getString(R.string.widget_status_fail, "Wi-Fi");
             views.setTextViewText(R.id.status_text, line + " · " + when);
         }
 

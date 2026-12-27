@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/metro_surface" android:gravity="center" android:orientation="horizontal">
+<TextView android:id="@+id/quick_home" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:text="Дом" />
+<TextView android:id="@+id/quick_work" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:text="Работа" />
+<TextView android:id="@+id/quick_star" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:text="★ Избранное" />
+</LinearLayout>
