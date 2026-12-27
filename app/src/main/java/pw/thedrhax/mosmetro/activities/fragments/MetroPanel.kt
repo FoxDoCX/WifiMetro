@@ -3,7 +3,10 @@ package pw.thedrhax.mosmetro.activities.fragments
 import android.view.*
 import android.widget.*
 import android.graphics.Typeface
-import androidx.appcompat.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.ColorUtils
 import androidx.core.widget.doAfterTextChanged
 import pw.thedrhax.mosmetro.R
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
@@ -82,24 +85,95 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         update()
     }
 
+    private var opened: Dialog? = null
+
+    override fun onDetachedFromWindow() {
+        opened?.dismiss()
+        super.onDetachedFromWindow()
+    }
+
+    private fun label(value: String, size: Int, color: Int = p.ink) = TextView(context).apply {
+        text = value
+        textSize = size.toFloat()
+        setTextColor(color)
+    }
+
+    private fun menu(title: String, content: View, action: Int): Dialog {
+        val theme = if (p.dark) android.R.style.Theme_Material_Dialog_NoActionBar
+            else android.R.style.Theme_Material_Light_Dialog_NoActionBar
+        val dialog = Dialog(context,theme)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(column().apply {
+            background = p.shape(p.surface,24)
+            setPadding(dp(20),dp(20),dp(20),dp(16))
+            addView(label(title,21).apply {
+                isAccessibilityHeading = true
+                setTypeface(null,Typeface.BOLD)
+                setPadding(0,0,0,dp(12))
+            },-1,-2)
+            addView(content,LayoutParams(-1,-2,1f))
+            addView(button(str(action)) { dialog.dismiss() }.apply {
+                background = p.shape(if (action == android.R.string.ok) p.accent else p.selection,16)
+                setTextColor(if (action == android.R.string.ok) p.surface else p.accent)
+                setTypeface(null,Typeface.BOLD)
+            },LayoutParams(-1,-2).apply { topMargin = dp(12) })
+        })
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dialog.setOnShowListener {
+            dialog.window?.setLayout(dp((resources.configuration.screenWidthDp-32).coerceIn(200,460)),-2)
+        }
+        dialog.setOnDismissListener { if (opened === dialog) opened = null }
+        opened = dialog
+        return dialog
+    }
+
+    private fun station(s: Stop, subtitle: String? = null) = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
+        setPadding(0,dp(8),0,dp(8))
+        val ink = if (ColorUtils.calculateContrast(Color.WHITE,s.color) >= 4.5) Color.WHITE else Color.BLACK
+        addView(label(s.line,14,ink).apply {
+            gravity = Gravity.CENTER
+            setTypeface(null,Typeface.BOLD)
+            background = p.shape(s.color,10)
+        },dp(40),dp(32))
+        addView(column().apply {
+            setPadding(dp(12),0,dp(4),0)
+            addView(label(s.name,16).apply { typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL) })
+            if (subtitle != null) addView(label(subtitle,13,p.muted))
+        },weight())
+    }
+
     private fun search(origin: Boolean,favorites: Boolean = false) {
         val body = column()
         val input = EditText(context).apply {
             hint = str(if (origin) R.string.map_from else R.string.map_to)
             setSingleLine()
+            setTextColor(p.ink)
+            setHintTextColor(p.muted)
+            textSize = 16f
+            minimumHeight = dp(48)
+            background = p.shape(ColorUtils.blendARGB(p.surface,p.ink,.07f))
+            setPadding(dp(12),0,dp(12),0)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.metro_search,0,0,0)
+            compoundDrawablePadding = dp(10)
+            androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(this,android.content.res.ColorStateList.valueOf(p.muted))
         }
-        val list = ListView(context)
-        body.setPadding(dp(14),0,dp(14),0)
-        body.addView(input)
-        body.addView(list,-1,dp(340))
-        val empty = TextView(context).apply {
-            text = str(if (favorites) R.string.map_empty else R.string.map_missing)
-            setPadding(0,dp(12),0,dp(12))
+        val list = ListView(context).apply {
+            divider = ColorDrawable(ColorUtils.blendARGB(p.surface,p.ink,.12f))
+            dividerHeight = 1
+        }
+        body.addView(input,-1,-2)
+        body.addView(list,LayoutParams(-1,dp(344),1f).apply { topMargin = dp(8) })
+        val empty = label(str(if (favorites) R.string.map_empty else R.string.map_missing),16,p.muted).apply {
+            setPadding(0,dp(20),0,dp(8))
         }
         body.addView(empty)
         list.emptyView = empty
-        val dialog = AlertDialog.Builder(context).setTitle(if (favorites) R.string.map_favorites else R.string.map_search)
-            .setView(body).setNegativeButton(android.R.string.cancel,null).create()
+        val dialog = menu(str(if (favorites) R.string.map_favorites else R.string.map_search),body,android.R.string.cancel)
         fun results() = net.search(input.text.toString()).filter { (!favorites || it.key in stars) && (origin || it != from) }
         val adapter = object: BaseAdapter() {
             var rows = results()
@@ -112,22 +186,22 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 return LinearLayout(context).apply {
                     isBaselineAligned = false
                     gravity = Gravity.CENTER_VERTICAL
-                    addView(button(s.name+"\n"+s.line+" · "+s.title,15) {
-                        dialog.dismiss()
-                        choose(s,origin,favorites && origin)
-                    }.apply {
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(12),dp(8),dp(4),dp(8))
-                        background = android.graphics.drawable.GradientDrawable().apply {
-                            setStroke(dp(2),s.color)
-                            cornerRadius = dp(12).toFloat()
+                    addView(station(s,s.title).apply {
+                        isFocusable = true
+                        setOnClickListener {
+                            dialog.dismiss()
+                            choose(s,origin,favorites && origin)
                         }
                     },weight())
                     addView(button(if (s.key in stars) "★" else "☆",24) {
                         if (!stars.add(s.key)) stars.remove(s.key)
                         prefs.edit().putStringSet("stars",stars.toSet()).apply()
                         refresh()
-                    }.apply { contentDescription = str(R.string.map_favorites)+" · "+s.name },dp(48),-2)
+                    }.apply {
+                        setTextColor(if (s.key in stars) p.accent else p.muted)
+                        isSelected = s.key in stars
+                        contentDescription = str(R.string.map_favorites)+" · "+s.name+" · "+s.line
+                    },dp(48),-2)
                 }
             }
         }
@@ -182,14 +256,21 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             setPadding(0,dp(2),0,dp(10))
         },-1,-2)
         card.addView(button(str(R.string.map_show)) {
-            val details = path.mapIndexed { i,s ->
-                val change = if (i in route.changes && path[i-1].line != s.line) "\n"+str(R.string.map_change)+"\n" else ""
-                val switch = if (i+1 in route.changes && path[i+1].line == s.line) " · "+str(R.string.map_change) else ""
-                change+s.line+"  "+s.name+switch
-            }.joinToString("\n")
-            AlertDialog.Builder(context).setTitle(info)
-                .setMessage(details+warning+"\n\n"+str(R.string.map_estimate))
-                .setPositiveButton(android.R.string.ok,null).show()
+            val details = column()
+            path.forEachIndexed { i,s ->
+                if (i in route.changes && path[i-1].line != s.line ||
+                    i+1 in route.changes && path[i+1].line == s.line) {
+                    details.addView(label(str(R.string.map_change),14,p.accent).apply {
+                        setPadding(dp(12),dp(8),dp(12),dp(8))
+                        background = p.shape(p.selection,10)
+                    },-1,-2)
+                }
+                details.addView(station(s,if (i == 0 || i in route.changes) s.title else null),-1,-2)
+            }
+            details.addView(label((warning.trim()+" "+str(R.string.map_estimate)).trim(),14,p.muted).apply {
+                setPadding(0,dp(12),0,dp(8))
+            })
+            menu(info,ScrollView(context).apply { addView(details,-1,-2) },android.R.string.ok).show()
         }.apply {
             background = p.shape(p.accent)
             setTextColor(p.surface)
