@@ -80,6 +80,104 @@ def validate(topic,data):
     if topic in ("exits","city"):
         require(not data.get("remark") and len(data["elements"])>=100,"incomplete OSM")
 
+def update_rates(files,price):
+    rates=json.loads(files["tariffs.json"])
+    rate=rates[-1]
+    if "city" not in price or "suburb" not in price:
+        require(all(rate[z] in price["amounts"] for z in ("city","suburb")),"unknown prices")
+        return
+    if (price["city"],price["suburb"])==(rate["city"],rate["suburb"]): return
+    import datetime as dt
+    start=dt.date.fromisoformat(price["effective"]) if price.get("effective") else None
+    require(start and start>dt.date.fromisoformat(rate["start"]),"fare date missing or outdated")
+    require(price.get("official")==[price["city"],price["suburb"]],"fare disagreement")
+    require(price.get("confirmed_by")=="https://mosmetro.ru/mobile-app-screens/tariffs","unconfirmed fare change")
+    require(all(type(price[z]) is int and .65<=price[z]/rate[z]<=1.5 for z in ("city","suburb")),"fare jump")
+    require(len(rates)<100,"tariff limit")
+    rates.append(dict(rate,start=start.isoformat(),city=price["city"],suburb=price["suburb"]))
+    files["tariffs.json"]=encode(rates)
+
+def update_closures(files,news,stops):
+    import datetime as dt
+    current=json.loads(files["closures.json"])
+    by_name={}
+    for key in stops: by_name.setdefault(key.split("/",1)[1],[]).append(key)
+    for post in news["news"]:
+        if not isinstance(post,dict) or not re.fullmatch(r"https://t.me/DtRoad/\d+",post.get("url","")): continue
+        for event in post.get("events",[]):
+            keys=by_name.get(event["name"],[])
+            if len(keys)!=1: continue
+            begin,end=(dt.datetime.strptime(event[k],"%d.%m.%Y") for k in ("start","end"))
+            announced=dt.datetime.fromisoformat(post["date"]).date()
+            if not (0<(end-begin).days<=60 and -30<=(begin.date()-announced).days<=90): continue
+            def utc(date): return (date-dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            row={"station":keys[0],"from":utc(begin),"until":utc(end),"reason":"Закрытие · "+post["url"]}
+            if any(x["station"]==keys[0] and x["from"]<row["until"] and row["from"]<x["until"] for x in current): continue
+            current.append(row)
+    require(len(current)<=2000,"too many closures")
+    if current!=json.loads(files["closures.json"]): files["closures.json"]=encode(current)
+
+def update_times(files,report):
+    rows=json.loads(files["schedule.json"])
+    changes=0
+    for i,line in enumerate(rows):
+        src,dst,*old,ref=line.split("\t")
+        if not ref.isdigit(): continue
+        candidates=report.get(ref,{}).get("times",[])
+        groups=[candidates[k:k+4] for k in range(0,len(candidates),4)]
+        for url,tracks in report.get("by_track",{}).items():
+            if report.get("station_names",{}).get(url)!=src.split("/",1)[1]: continue
+            for track in {r["track"] for r in tracks}:
+                times=[r for r in tracks if r["track"]==track]
+                if len(times)!=2 or {r["days"].replace("ё","е") for r in times}!={"четным","нечетным"}: continue
+                even,odd=sorted(times,key=lambda r:r["days"].startswith("не"))
+                groups.append([even["first"],odd["first"],even["last"],odd["last"]])
+        if old in groups: continue
+        def minutes(s): return int(s[:2])*60+int(s[3:])
+        # Change one time only when the three other times uniquely identify a direction.
+        matches=[g for g in groups if len(g)==4 and sum(a==b for a,b in zip(old,g))==3
+                 and all(abs(minutes(a)-minutes(b))<=15 for a,b in zip(old,g))]
+        if len(matches)!=1: continue
+        g=matches[0]
+        peers=[row.split("\t")[2:6] for row in rows if row.startswith(src+"\t")]
+        if sum(sum(a==b for a,b in zip(other,g))>=3 for other in peers)!=1: continue
+        rows[i]="\t".join([src,dst,*g,ref])
+        changes+=1
+    require(changes<=25,"excessive schedule changes")
+    if changes: files["schedule.json"]=encode(rows)
+    print("Timetable corrections:",changes)
+
+def update_geometry(parts,locations,nodes):
+    stations={}
+    for node in nodes:
+        tags=node.get("tags",{})
+        if tags.get("railway") in ("station","halt") and tags.get("name"):
+            stations.setdefault(tags["name"],[]).append(((node["lon"]-37.62)*62500,(55.755-node["lat"])*111000))
+    rows=parts[0].decode().splitlines()
+    labels=[r.split("\t")[2] for r in rows if r.count("\t")==6]
+    diagram=bytearray(parts[1])
+    pos=changes=0
+    for index,name in enumerate(labels):
+        record=rows[index].split("\t")
+        x,y=map(int,record[3:5])
+        px,py,n=struct.unpack_from(">ffH",diagram,pos)
+        if labels.count(name)==1 and len(stations.get(name,[]))==len(locations.get(name,[]))==1:
+            a,b=stations[name][0]
+            h,k=locations[name][0]
+            nx,ny=round(a/10),round(b/10)
+            if math.hypot(a-h,b-k)<=35 and 6<=math.hypot(nx-x,ny-y)<=20:
+                record[3:5]=[str(nx),str(ny)]
+                rows[index]="\t".join(record)
+                if record[1] not in ("5","11","14"):
+                    struct.pack_into(">ff",diagram,pos,px+nx-x,py+ny-y)
+                changes+=1
+        pos+=10+n
+    require(changes<=40,"excessive coordinate changes")
+    if changes:
+        parts[0]=("\n".join(rows)+"\n").encode()
+        parts[1]=bytes(diagram)
+    print("Station coordinate corrections:",changes)
+
 def candidate(base,reviews):
     for k in TOPICS: validate(k,reviews[k])
     files = {n:(base/n).read_bytes() for n in NAMES}
@@ -87,11 +185,9 @@ def candidate(base,reviews):
     require(old["format"]=="WifiMetroData1" and list(old["files"])==NAMES,"format")
     for n,b in files.items():
         require(digest(b)==old["files"][n]["sha256"] and len(b)==old["files"][n]["bytes"],"damaged base")
-    # Never guess fare effective dates, closure intervals or train directions.
-    rate = json.loads(files["tariffs.json"])[-1]
-    price = reviews["fares"]
-    for zone in ("city","suburb"):
-        require(price.get(zone)==rate[zone] if zone in price else rate[zone] in price["amounts"],"fare disagreement: manual review")
+    update_rates(files,reviews["fares"])
+    rate=json.loads(files["tariffs.json"])[-1]
+    update_times(files,reviews["schedule"])
     locations = {}
     for s in reviews["stations"].get("stations",[]):
         if s["lat"] and s["lon"]:
@@ -109,12 +205,14 @@ def candidate(base,reviews):
         parts.append(remain[4:4+size])
         remain = remain[4+size:]
     require(not remain,"trailing bytes")
+    update_geometry(parts,locations,reviews['exits']['elements'])
     stops = {}
     for row in parts[0].decode().splitlines():
         cells = row.split("\t")
         if len(cells)==7:
             i,line,name,x,y,*_ = cells
             stops[line+"/"+name]=(int(i),name,int(x)*10,int(y)*10)
+    update_closures(files,reviews['closures'],stops)
     bearings = {}
     for row in (ASSETS/"entrances.tsv").read_text(encoding="utf8").splitlines():
         key,ref,x,y = row.split("\t")
@@ -151,17 +249,43 @@ def candidate(base,reviews):
     require(sum(map(len,files.values()))<7900000 and max(map(len,files.values()))<=4000000,"size limit")
     return files,encode(old),changed
 
+def proposal():
+    items=json.loads(fetch("artifacts?name=travel-candidate&per_page=30"))["artifacts"]
+    item=max((a for a in items if not a["expired"] and a["workflow_run"]["head_branch"]=="main"
+              and a["workflow_run"]["head_repository_id"]==a["workflow_run"]["repository_id"]),key=lambda a:a["id"])
+    run=json.loads(fetch("runs/"+str(item["workflow_run"]["id"])))
+    require(run["path"]==".github/workflows/prepare-data.yml" and run["conclusion"]=="success","candidate not ready")
+    with zipfile.ZipFile(io.BytesIO(fetch("artifacts/"+str(item["id"])+"/zip"))) as z:
+        require(z.getinfo("ids").file_size<1024 and z.getinfo("proposal.json").file_size<32768,"proposal size")
+        return json.loads(z.read("ids")),z.read("proposal.json")
+
 def main():
     base=ROOT/"updates"
     key=ASSETS/"map.pub"
     require(digest(key.read_bytes())==KEY,"public key changed")
-    signing = sys.argv[1]=="prepare"
-    ids=[] if signing else json.loads(os.environ["REPORT_IDS"])
-    if not signing:
+    signing = sys.argv[1]=="local"
+    preparing = sys.argv[1]=="prepare"
+    if signing:
+        base=Path(sys.argv[2])
+        ids,expected=proposal()
+    elif preparing: ids=[]
+    else: ids=json.loads(os.environ["REPORT_IDS"])
+    if not preparing:
         require(len(ids)==len(TOPICS) and all(type(i)==int and i>0 for i in ids),"artifact ids")
     chosen,observations=reports(ids)
     files,body,changed=candidate(base,observations)
+    if preparing:
+        out=Path(sys.argv[2])
+        (out/"proposal.json").write_bytes(body)
+        (out/"ids").write_bytes(encode(chosen))
+        status="Ready to sign" if changed else "No verified changes"
+        print(status)
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as log:
+                print(status, "· revision",json.loads(body)["revision"],file=log)
+        return
     if signing:
+        require(body==expected,"candidate differs from local recomputation")
         if not changed:
             print("No verified changes")
             return

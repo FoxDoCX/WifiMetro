@@ -42,6 +42,34 @@ VG = "https://vgorode.moscow/sitemap-metro.xml"
 TG = "https://t.me/s/DtRoad?q="+urllib.parse.quote("метро")
 PRICE = "https://troikarta.ru/tarify/"
 
+def closure_events(text):
+    # Only whole-station closures with both explicit dates. No inferred scope from keywords.
+    date=r"(\d{2}\.\d{2}\.\d{4})"
+    pattern=r'(?:^|[.!?]\s+)Станция (?:метро )?«([^»]{1,70})» (?:будет закрыта|закрыта) с '+date+r' (до|по) '+date+r'(?=[.!?]|$)'
+    from datetime import datetime,timedelta
+    events=[]
+    for name,start,kind,end in re.findall(pattern,text,re.I):
+        try:
+            last=datetime.strptime(end,"%d.%m.%Y")+timedelta(days=int(kind.lower()=="по"))
+            datetime.strptime(start,"%d.%m.%Y")
+        except ValueError: continue
+        events.append(dict(name=name,start=start,end=last.strftime("%d.%m.%Y")))
+    return events
+
+def fare_evidence(text):
+    from datetime import datetime
+    date=re.search(r'С (\d\d\.\d\d\.\d{4}) стоимость разовой поездки по «Кошельку» в Москве составляет (\d+) ₽',text)
+    if not date: return {}
+    effective=datetime.strptime(date[1],"%d.%m.%Y").date().isoformat()
+    official="https://mosmetro.ru/mobile-app-screens/tariffs"
+    try:
+        page=plain(get(official))
+    except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
+        return {"effective":effective}
+    pair=re.search(r'1 поездка (\d+) ₽ 1 поездка Пригород (\d+) ₽',page)
+    if not pair: return {"effective":effective}
+    return dict(effective=effective,confirmed_by=official,official=[int(pair[1]),int(pair[2])])
+
 def reserve(topic,folder,url):
     html = get(url)
     if url==HH:
@@ -64,7 +92,7 @@ def reserve(topic,folder,url):
             if not date or not message: continue
             text = plain(message[1])
             if re.search("метро|лини[ия]|станци",text,re.I):
-                posts.append({"date":date[1],"url":"https://t.me/DtRoad/"+num,
+                posts.append({"events":closure_events(text),"date":date[1],"url":"https://t.me/DtRoad/"+num,
                               "candidate":bool(re.search("закры|огранич|приостанов|не будет движения|перекры|открыли",text,re.I))})
         if not posts: raise ValueError("no transport announcements")
         data = {"news":posts}
@@ -75,7 +103,7 @@ def reserve(topic,folder,url):
         suburb = re.search(r'МЦД в зоне «Пригород»[^₽]{0,80}? (\d+) ₽',text)
         if not city or not suburb: raise ValueError("wallet zones missing")
         result = {"city":int(city[1]),"suburb":int(suburb[1])}
-        data = dict(result,stored=json.loads((ASSETS/"tariffs.json").read_text(encoding="utf8"))[-1])
+        data = dict(result,**fare_evidence(text),stored=json.loads((ASSETS/"tariffs.json").read_text(encoding="utf8"))[-1])
     else:
         links = sorted(set(re.findall(r'<loc>(https://vgorode\.moscow/transport/metro/[a-z0-9-]+)</loc>',html)))
         if len(links)<200: raise ValueError("incomplete directory")
@@ -83,7 +111,7 @@ def reserve(topic,folder,url):
             data = {"links":links}
             result = {"links":len(links)}
         else:
-            pages,missing = {},[]
+            pages,missing,names = {},[],{}
             for link in links:
                 time.sleep(.45)
                 try:
@@ -93,10 +121,13 @@ def reserve(topic,folder,url):
                     if len(missing)>=10: raise ValueError("station pages unavailable")
                     continue
                 rows = track_times(plain(page))
-                if rows: pages[link]=rows
+                if rows:
+                    pages[link]=rows
+                    title=re.search(r"<h1[^>]*>Станция метро ([^<]+)</h1>",page)
+                    if title: names[link]=unescape(title[1]).strip()
             if len(pages)<50: raise ValueError("insufficient train times")
             result = {"stations":len(pages),"directory":len(links),"failed":len(missing)}
-            data = {"by_track":pages,"failed":missing}
+            data = {"by_track":pages,"station_names":names,"failed":missing}
     save(folder,topic,dict(data,source=url))
     return result
 
@@ -160,9 +191,9 @@ def check(topic,folder,url):
 GROUPS = {"daily":["fares","stations"],"weekly":["schedule","exits"],"monthly":["city"],"closures":["closures"]}
 TOPICS = sum(GROUPS.values(),[])
 PAIRS = {
-    "fares":[WEB["fares"],PRICE,"https://mosmetro.ru/mobile-app-screens/tariffs",PRICE],
-    "closures":[WEB["closures"],TG,"https://transport.mos.ru/mostrans/all_news",TG],
-    "stations":[WEB["stations"],HH,VG,HH],
+    "fares":[PRICE,WEB["fares"],PRICE,"https://mosmetro.ru/mobile-app-screens/tariffs"],
+    "closures":[TG,WEB["closures"],TG,"https://transport.mos.ru/mostrans/all_news"],
+    "stations":[HH,WEB["stations"],HH,VG],
     "schedule":[WEB["stations"],VG],
 }
 for topic in OSM:

@@ -1,0 +1,36 @@
+name: Prepare verified travel update
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Travel data review"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: travel-candidate
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check rules
+        run: python3 tests/automatic_data.py
+      - name: Generate unsigned proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir candidate
+          python3 tools/publish_data.py prepare candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: travel-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
