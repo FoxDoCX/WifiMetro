@@ -5,6 +5,11 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import review_sources as r
 
 class TestReview(unittest.TestCase):
+    def test_tracks(self):
+        row = r.track_times("По нечётным дням, путь 2 05:30 01:00 05:58 01:50")
+        self.assertEqual(row,[dict(days="нечётным",track="2",first="05:58",last="01:50")])
+        self.assertEqual(r.track_times("Открытие 05:30 Закрытие 01:00"),[])
+
     @patch("builtins.print",lambda *a,**kw: None)
     @patch.object(r.time,"sleep")
     def test_recovery(self,sleep):
@@ -12,7 +17,7 @@ class TestReview(unittest.TestCase):
             root = Path(tmp)
             def run(n,t):
                 return r.review("fares",root/str(n),root/str(n-1),t)
-            with patch.object(r,"get",side_effect=[TimeoutError(), "x "*500+" 75 ₽"]) as get:
+            with patch.object(r,"get",side_effect=[TimeoutError(), "по «Кошельку» в Москве составляет 75 ₽ МЦД в зоне «Пригород» 102 ₽"]) as get:
                 self.assertEqual(run(1,1)["status"],"live")
                 self.assertNotEqual(get.call_args_list[0],get.call_args_list[1])
             with patch.object(r,"get",side_effect=TimeoutError()) as get:

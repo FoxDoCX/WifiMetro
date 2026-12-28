@@ -37,7 +37,76 @@ def trains(text):
 def save(folder,key,data):
     (folder/(key+".json")).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
 
+HH = "https://api.hh.ru/metro/1"
+VG = "https://vgorode.moscow/sitemap-metro.xml"
+TG = "https://t.me/s/DtRoad?q="+urllib.parse.quote("метро")
+PRICE = "https://troikarta.ru/tarify/"
+
+def reserve(topic,folder,url):
+    html = get(url)
+    if url==HH:
+        city = json.loads(html)
+        if city.get("name")!="Москва": raise ValueError("wrong city")
+        rows = [{"line":line["name"],"station":s["name"],"lat":s["lat"],"lon":s["lng"]}
+                for line in city["lines"] for s in line["stations"]]
+        invalid = [r for r in rows if not (54<r["lat"]<57 and 35<r["lon"]<40)]
+        for r in invalid:
+            r["lat"]=r["lon"]=None
+        if len(rows)-len(invalid)<200:
+            raise ValueError("incomplete Moscow feed")
+        data = {"stations":rows}
+        result = {"stations":len(rows),"invalid_coordinates":len(invalid)}
+    elif url==TG:
+        posts = []
+        for num,block in re.findall(r'data-post="DtRoad/(\d+)"(.*?)(?=data-post="DtRoad/|\Z)',html,re.S):
+            date = re.search(r'<time datetime="([^"]+)"',block)
+            message = re.search(r'js-message_text"[^>]*>(.*?)</div>',block,re.S)
+            if not date or not message: continue
+            text = plain(message[1])
+            if re.search("метро|лини[ия]|станци",text,re.I):
+                posts.append({"date":date[1],"url":"https://t.me/DtRoad/"+num,
+                              "candidate":bool(re.search("закры|огранич|приостанов|не будет движения|перекры|открыли",text,re.I))})
+        if not posts: raise ValueError("no transport announcements")
+        data = {"news":posts}
+        result = {"posts":len(posts),"candidates":sum(p["candidate"] for p in posts),"latest":max(p["date"] for p in posts)}
+    elif url==PRICE:
+        text = plain(html)
+        city = re.search(r'по «Кошельку» в Москве составляет (\d+) ₽',text)
+        suburb = re.search(r'МЦД в зоне «Пригород»[^₽]{0,80}? (\d+) ₽',text)
+        if not city or not suburb: raise ValueError("wallet zones missing")
+        result = {"city":int(city[1]),"suburb":int(suburb[1])}
+        data = dict(result,stored=json.loads((ASSETS/"tariffs.json").read_text(encoding="utf8"))[-1])
+    else:
+        links = sorted(set(re.findall(r'<loc>(https://vgorode\.moscow/transport/metro/[a-z0-9-]+)</loc>',html)))
+        if len(links)<200: raise ValueError("incomplete directory")
+        if topic=="stations":
+            data = {"links":links}
+            result = {"links":len(links)}
+        else:
+            pages,missing = {},[]
+            for link in links:
+                time.sleep(.45)
+                try:
+                    page = get(link)
+                except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
+                    missing.append(link)
+                    if len(missing)>=10: raise ValueError("station pages unavailable")
+                    continue
+                rows = track_times(plain(page))
+                if rows: pages[link]=rows
+            if len(pages)<50: raise ValueError("insufficient train times")
+            result = {"stations":len(pages),"directory":len(links),"failed":len(missing)}
+            data = {"by_track":pages,"failed":missing}
+    save(folder,topic,dict(data,source=url))
+    return result
+
+def track_times(text):
+    clock = r'([012]\d:[0-5]\d)'
+    pattern = r'По ((?:не)?ч[её]тным) дням, путь (\d+) '+(" ".join([clock]*4))
+    return [dict(days=d,track=n,first=f,last=l) for d,n,_,_,f,l in re.findall(pattern,text,re.I)]
+
 def check(topic,folder,url):
+    if url in (PRICE,VG,TG,HH): return reserve(topic,folder,url)
 
     if topic in OSM:
         query = "[out:json][timeout:28];"+OSM[topic]
@@ -91,10 +160,10 @@ def check(topic,folder,url):
 GROUPS = {"daily":["fares","stations"],"weekly":["schedule","exits"],"monthly":["city"],"closures":["closures"]}
 TOPICS = sum(GROUPS.values(),[])
 PAIRS = {
-    "fares":[WEB["fares"],"https://mosmetro.ru/mobile-app-screens/tariffs"],
-    "closures":[WEB["closures"],"https://transport.mos.ru/mostrans/all_news"],
-    "stations":[WEB["stations"],WEB["stations"].replace("://","://www.")],
-    "schedule":[WEB["stations"],WEB["stations"].replace("://","://www.")],
+    "fares":[WEB["fares"],PRICE,"https://mosmetro.ru/mobile-app-screens/tariffs",PRICE],
+    "closures":[WEB["closures"],TG,"https://transport.mos.ru/mostrans/all_news",TG],
+    "stations":[WEB["stations"],HH,VG,HH],
+    "schedule":[WEB["stations"],VG],
 }
 for topic in OSM:
     PAIRS[topic] = ["https://overpass.kumi.systems/api/interpreter","https://overpass-api.de/api/interpreter"]
@@ -120,7 +189,7 @@ def review(topic, folder, previous, now):
     dest = folder/(topic+".json")
     for i in range(4):
         if i: time.sleep(2**i)
-        url = PAIRS[topic][i%2]
+        url = PAIRS[topic][i%len(PAIRS[topic])]
         try:
             result = check(topic,folder,url)
         except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError) as exc:
@@ -144,6 +213,7 @@ def review(topic, folder, previous, now):
             src = snapshot(topic)
             shutil.copyfile(src,folder/src.name)
             state.update(source="bundled "+src.name)
+    if "result" in state: print("Evidence:",str(state["result"])[:220])
     save(folder,"status",state)
     save(folder,"errors",errors)
     msg = f"{topic}: {state['status']} | {state['source']} | failed attempts: {len(errors)}"
