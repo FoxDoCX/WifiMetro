@@ -1,0 +1,36 @@
+name: Publish signed travel data
+on:
+  workflow_dispatch:
+    inputs:
+      reports:
+        description: Verified report IDs
+        required: true
+      signature:
+        description: Detached RSA signature from local signer
+        required: true
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: signed-travel-data
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Rebuild from immutable evidence and verify signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_IDS: ${{ inputs.reports }}
+          SIGNATURE: ${{ inputs.signature }}
+        run: python3 tools/publish_data.py verify
+      - name: Publish in one fast-forward commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- updates/
+          git commit -m "Publish verified travel data package"
+          git push origin HEAD:main

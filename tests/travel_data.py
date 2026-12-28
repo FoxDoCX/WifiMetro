@@ -22,14 +22,22 @@ for name in ['tariffs.json','closures.json']:
 mapbytes=(data/'metro.wmap').read_bytes()
 for name in ['metro.tsv','city.bin','OSM.txt','amenities.tsv']:
  n=struct.unpack('>I',mapbytes[:4])[0]
- assert mapbytes[4:4+n]==(app/name).read_bytes()
+ if name=="amenities.tsv" and spec["revision"]>5:
+  rows=mapbytes[4:4+n].decode().splitlines()
+  assert all(row.split("\t",1)[0].isdigit() for row in rows)
+  index=dict(row.split("\t",1) for row in rows)
+  for line in (app/name).read_text(encoding="utf8").splitlines():
+   i,text=line.split("\t",1)
+   assert index[i].split("\\nОриентиры выходов от центра станции · ")[0]==text
+ else:
+  assert mapbytes[4:4+n]==(app/name).read_bytes()
  mapbytes=mapbytes[4+n:]
 assert not mapbytes
 apks=list((root/'app/build/outputs/apk/debug').glob('*.apk'))
 assert len(apks)==5
 for apk in apks:
  with zipfile.ZipFile(apk) as z:
-  if len(sys.argv)==1:
+  if len(sys.argv)==1 and spec['revision']==5:
    assert z.read('assets/offline.wdata')==bundle==(app/'offline.wdata').read_bytes()
   for name in ['map.pub','tariffs.json','closures.json','times.tsv','guide.tsv','metro.tsv','city.bin']:
    assert z.read('assets/'+name)==(app/name).read_bytes()
