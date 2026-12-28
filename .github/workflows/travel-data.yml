@@ -1,6 +1,14 @@
 name: Travel data review
+run-name: Travel data · ${{ inputs.group || github.event.schedule }}
 on:
   workflow_dispatch:
+    inputs:
+      group:
+        description: Source group
+        type: choice
+        options: [closures, daily, weekly, monthly, all]
+        default: all
+        required: true
   schedule:
     - cron: '17 */6 * * *'
     - cron: '32 2 * * *'
@@ -8,31 +16,70 @@ on:
     - cron: '51 4 1 * *'
 permissions:
   contents: read
+  actions: read
 jobs:
-  review:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    outputs:
+      topics: ${{ steps.select.outputs.topics }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Check source pages
+      - run: python3 tools/review_sources.py test && env -u GITHUB_STEP_SUMMARY python3 tests/review_test.py
+      - id: select
         env:
-          SCHEDULE: ${{ github.event.schedule }}
+          GROUP: ${{ inputs.group || github.event.schedule }}
         run: |
-          case "$SCHEDULE" in
-            "17 */6 * * *") group=closures ;;
-            "32 2 * * *") group=daily ;;
-            "41 3 * * 1") group=weekly ;;
-            "51 4 1 * *") group=monthly ;;
-            *) group=all ;;
+          case "$GROUP" in
+            "17 */6 * * *"|closures) topics='["closures"]' ;;
+            "32 2 * * *"|daily) topics='["fares","stations"]' ;;
+            "41 3 * * 1"|weekly) topics='["schedule","exits"]' ;;
+            "51 4 1 * *"|monthly) topics='["city"]' ;;
+            all) topics='["closures","fares","stations","schedule","exits","city"]' ;;
+            *) exit 1 ;;
           esac
-          python3 tools/review_sources.py test
-          python3 tools/review_sources.py "$group"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+          echo "topics=$topics" >> "$GITHUB_OUTPUT"
+  review:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        topic: ${{ fromJSON(needs.plan.outputs.topics) }}
+    concurrency:
+      group: travel-review-${{ github.ref }}-${{ matrix.topic }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      TOPIC: ${{ matrix.topic }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          name: travel-data-review
-          path: review/*.json
-          retention-days: 14
+          persist-credentials: false
+      - name: Restore last report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="travel-review-$TOPIC"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=50" --jq '[.artifacts[] | select(.expired==false and .workflow_run.head_branch=="main" and .workflow_run.head_repository_id==.workflow_run.repository_id)] | max_by(.id) | .workflow_run.id // empty')
+          if [[ -n "$id" ]]; then
+            gh run download "$id" -n "$name" -D "previous/$TOPIC"
+            test -s "previous/$TOPIC/status.json"
+          fi
+      - name: Check source pages
+        run: python3 tools/review_sources.py "$TOPIC"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: travel-review-${{ matrix.topic }}
+          path: review/
+          retention-days: 90
           if-no-files-found: error
+      - name: Report persistent outages
+        run: |
+          python3 - <<'PY'
+          import json
+          state = json.load(open("review/status.json"))
+          if state.get("alert"):
+              raise SystemExit("Source unavailable for at least 24 hours across repeated checks")
+          PY
