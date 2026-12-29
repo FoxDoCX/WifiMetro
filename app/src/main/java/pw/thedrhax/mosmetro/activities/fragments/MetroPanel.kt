@@ -15,7 +15,8 @@ import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
 internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private val pack = MapPack.current(context)
     private val data = pack.travel(context)
-    fun stale() = pack !== MapPack.current(context)
+    private var activeRide: Dialog? = null
+    fun stale() = activeRide == null && pack !== MapPack.current(context)
     private val net = MetroNetwork(pack.open(context,"metro.tsv"))
     private val prefs = context.getSharedPreferences("metro",0)
     private val stars = prefs.getStringSet("stars",emptySet()).orEmpty().toMutableSet()
@@ -30,6 +31,12 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private fun tr(russian: String, english: String) = if (ru) russian else english
     private val modes = listOf(tr("Быстрее","Fastest"),tr("Меньше пересадок","Fewer changes"),tr("Меньше пешком","Less walking"))
     private val card = LinearLayout(context)
+    private val rideBar = LinearLayout(context).apply {
+        visibility = GONE
+        gravity = Gravity.CENTER_VERTICAL
+        background = p.shape(p.surface,22)
+        setPadding(dp(14),dp(8),dp(12),dp(8))
+    }
     private fun str(id: Int) = context.getString(id)
     private fun dp(n: Int) = p.dp(n)
     private fun button(label: String,size: Int = 16, action: () -> Unit) = TextView(context).apply {
@@ -184,8 +191,12 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         card.orientation = VERTICAL
         card.background = p.shape(p.surface,22)
         card.setPadding(dp(14),dp(6),dp(14),dp(8))
-        if (wide) addView(ScrollView(context).apply { addView(card,-1,-2) },LayoutParams(0,-1,.86f))
-        else addView(card,-1,-2)
+        val bottom = column().apply {
+            addView(rideBar,-1,-2)
+            addView(card,-1,-2)
+        }
+        if (wide) addView(ScrollView(context).apply { addView(bottom,-1,-2) },LayoutParams(0,-1,.86f))
+        else addView(bottom,-1,-2)
         setBackgroundColor(if (p.dark) 0xff101c29.toInt() else 0xfff4f7fa.toInt())
         update()
     }
@@ -201,7 +212,22 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         if (hasWindowFocus && isShown) location.resume()
     }
 
+    private fun expandRide() {
+        val dialog = activeRide ?: return
+        if (opened !== dialog) opened?.dismiss()
+        opened = dialog
+        dialog.show()
+    }
+
     private fun ride(route: MetroNetwork.Route) {
+        if (activeRide != null) {
+            expandRide()
+            return
+        }
+        val summary = label("",15,p.ink).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         val path = route.path
         val paid = TravelRules.fare(route,data.rate()).total
         val clock = TripClock(route.times) { android.os.SystemClock.elapsedRealtime() }
@@ -225,6 +251,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         fun refresh() {
             val i = clock.index
             val rest = route.times.last()-clock.elapsed
+            val state = if (clock.paused) tr("Пауза","Paused") else tr("В пути","In transit")
+            summary.text = state+" · "+remaining.text+"\n"+path[i].line+" · "+path[i].name
             progress.progress = clock.elapsed
             remaining.text = if (rest == 0) tr("Прибытие","Arrival") else "≈ %d:%02d".format(rest/60,rest%60)
             if (i == last) return
@@ -337,7 +365,14 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             })
         body.addView(button(tr("Отменить без записи","Cancel without saving"),14) { opened?.dismiss() })
         var recorded = false
-        val dialog = menu(tr("В пути","In transit"),ScrollView(context).apply { addView(body) },R.string.trip_finish) {
+        val priorVisibility = card.visibility
+        val dialog = menu(tr("В пути","In transit"),ScrollView(context).apply { addView(body) },
+            R.string.trip_finish, minimize = { window ->
+                opened = null
+                window.hide()
+                card.visibility = GONE
+                rideBar.visibility = VISIBLE
+            }) {
             if (!recorded) {
                 recorded = true
                 TripStats.add(context,route,clock.activeSeconds,paid)
@@ -346,7 +381,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }
         val loop = object : Runnable {
             override fun run() {
-                if (!dialog.isShowing) return
+                if (activeRide !== dialog) return
                 refresh()
                 current.postDelayed(this,500)
             }
@@ -356,6 +391,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             else { clock.jump(clock.index+step); sync() }
         }
         dialog.setOnDismissListener {
+            activeRide = null
+            rideBar.visibility = GONE
+            rideBar.removeAllViews()
+            card.visibility = priorVisibility
             stopGps()
             current.removeCallbacks(loop)
             voice?.shutdown()
@@ -368,6 +407,13 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             via = null
             search(true)
         })
+        activeRide = dialog
+        rideBar.addView(summary,weight())
+        rideBar.addView(button(tr("Развернуть","Expand"),15) { expandRide() }.apply {
+            setPadding(dp(14),0,dp(14),0)
+            setTextColor(p.accent)
+            background = p.shape(p.selection,16)
+        },-2,-2)
         dialog.show()
         Journey.action = rideAction
         sync()
@@ -977,6 +1023,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     override fun onDetachedFromWindow() {
         location.stop()
         opened?.dismiss()
+        if (activeRide !== opened) activeRide?.dismiss()
         super.onDetachedFromWindow()
     }
 
@@ -986,7 +1033,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         setTextColor(color)
     }
 
-    private fun menu(title: String, content: View, action: Int, confirm: (() -> Unit)? = null): Dialog {
+    private fun menu(title: String, content: View, action: Int,
+                     minimize: ((Dialog) -> Unit)? = null, confirm: (() -> Unit)? = null): Dialog {
         val theme = if (p.dark) android.R.style.Theme_Material_Dialog_NoActionBar
             else android.R.style.Theme_Material_Light_Dialog_NoActionBar
         val dialog = Dialog(context,theme)
@@ -994,10 +1042,20 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         dialog.setContentView(column().apply {
             background = p.shape(p.surface,24)
             setPadding(dp(20),dp(20),dp(20),dp(16))
-            addView(label(title,21).apply {
+            val heading = label(title,21).apply {
                 isAccessibilityHeading = true
                 setTypeface(null,Typeface.BOLD)
-                setPadding(0,0,0,dp(12))
+                setPadding(0,0,0,if (minimize == null) dp(12) else 0)
+            }
+            if (minimize == null) addView(heading,-1,-2)
+            else addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(heading,weight())
+                addView(button(tr("Свернуть","Minimize"),16) { minimize(dialog) }.apply {
+                    setTextColor(p.accent)
+                    setPadding(dp(12),0,dp(12),0)
+                    background = p.shape(p.selection,16)
+                },-2,-2)
             },-1,-2)
             if (content is ScrollView) content.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             addView(content,LayoutParams(-1,-2,1f))
