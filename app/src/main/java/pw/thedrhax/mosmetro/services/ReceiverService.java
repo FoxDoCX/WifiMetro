@@ -60,6 +60,7 @@ public class ReceiverService extends Service {
                 .priority(-2)
                 .locked(true);
         
+        notify.show();
         receiver = new NetworkReceiver().setDynamic(true);
         connection_receiver = new BroadcastReceiver() {
             @Override

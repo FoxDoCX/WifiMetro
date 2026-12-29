@@ -11,17 +11,42 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val paper = Color.parseColor(if (p.oled) "#000000" else if (p.dark) "#101c29" else "#fafafa")
     val city = MetroBackdrop(p.dark,pack.open(context,"city.bin"),net.stops.size)
+    private val diagram = MetroDiagram(net,city,context.assets.open("diagram.txt").bufferedReader().use { it.readLines() })
+    private val transform = Matrix()
+    private val measure = PathMeasure()
+    private val midpoint = FloatArray(2)
     private val rings = mapOf("5" to RectF(-311f,-296f,281f,296f),
         "11" to RectF(-1028f,-540f,672f,1160f), "14" to RectF(-845f,-1044f,825f,626f))
     private val oval = RectF()
+    // Redundant links in a multi-line interchange form a mesh. Keep the shortest
+    // connected set for the background only. A selected route always uses its real legs.
+    private val transfers = net.legs.filter { it.transfer }
+    private val interchanges = transfers.flatMap { listOf(it.a,it.b) }.toSet()
+    private val corridors = Path()
+    private val footpaths = Path()
+    private val orderedTransfers = transfers.sortedBy {
+        hypot(city.x[it.a.id]-city.x[it.b.id],city.y[it.a.id]-city.y[it.b.id])
+    }
+    private val group = IntArray(net.stops.size)
+    private fun root(id: Int): Int {
+        var index = id
+        while (index != group[index]) index = group[index]
+        return index
+    }
     private fun worldX(s: Stop) = if (city.diagram) city.x[s.id] else s.x.toFloat()
     private fun worldY(s: Stop) = if (city.diagram) city.y[s.id] else s.y.toFloat()
     fun overview() {
         cx = -100f
         cy = 0f
         scale = min((width-30*d)/2060f,(height-100*d)/2350f).coerceAtLeast(.025f*d)
-        cy -= 30*d/scale
+        cy -= 43*d/scale
         invalidate()
+    }
+    private val layers = context.getSharedPreferences("metro",0)
+    private fun shown(s: Stop) = s in path || when {
+        s.line.startsWith("D") -> !layers.getBoolean("hideD",false)
+        s.line=="14" -> !layers.getBoolean("hideRing",false)
+        else -> true
     }
     var labelScale = context.getSharedPreferences("metro",0).getInt("font",100)/100f
     var transparency = 35
@@ -39,7 +64,23 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         val pair = neighbours.getValue(a)
         return if (pair.size == 2 && pair.contains(b)) pair.first { it != b } else a
     }
+    private val walk = DashPathEffect(floatArrayOf(3*d,3*d),0f)
     private val segment = Path()
+    private val itinerary = Path()
+    private val footprint = Path()
+    private val routeArea = Region()
+    private val viewport = Region()
+    private val probe = Region()
+    private val clearance = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 10*d
+    }
+    private fun crossesRoute(rect: RectF): Boolean {
+        if (routeArea.isEmpty) return false
+        probe.set(rect.left.toInt(),rect.top.toInt(),ceil(rect.right).toInt(),ceil(rect.bottom).toInt())
+        return probe.op(routeArea,Region.Op.INTERSECT)
+    }
     private var cx = 60f
     private var cy = -80f
     private var scale = d * .94f
@@ -91,11 +132,15 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             }
             return true
         }
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            zoom(1.8f,e.x,e.y)
+            return true
+        }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val s = displayed.minByOrNull { hypot(x(it)-e.x,y(it)-e.y) } ?: return false
             val distance = hypot(x(s)-e.x,y(s)-e.y)
             val label = labels.entries.firstOrNull { it.value.contains(e.x,e.y) }?.key
-            if (distance < 10*d) select(s) else if (label != null) select(label)
+            if (label != null) select(label)
             else if (distance < 22*d) select(s)
             performClick()
             return true
@@ -150,12 +195,17 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         val bottom = points.maxOf { worldY(it) }
         cx = (right+left)/2f
         cy = (bottom+top)/2f
-        scale = min((width-112*d)/max(1f,right-left),(height-130*d)/max(1f,bottom-top)).coerceIn(.025f*d,1.65f*d)
-        cy -= 12*d/scale
-        if (path.size > 1 && width > 170*d) {
-            val edge = max(x(path.first()),x(path.last()))
-            cx += max(0f,edge-width+84*d)/scale
+        val margin = if (path.isEmpty()) 44 else 112
+        scale = min((width-margin*d)/max(1f,right-left),(height-182*d)/max(1f,bottom-top)).coerceIn(.025f*d,1.65f*d)
+        // Give edge interchanges room for two names without moving the end pins off screen.
+        if (path.size > 2) {
+            val interchange = path.zipWithNext().firstOrNull { (a,b) -> a.line != b.line }
+            if (interchange != null) {
+                val edge = x(interchange.first)
+                cx -= (width/2f-edge).coerceIn(-30*d,30*d)/scale
+            }
         }
+        cy -= 46*d/scale
         invalidate()
     }
     override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
@@ -204,16 +254,30 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         canvas.drawColor(paper)
         city.draw(canvas,width/2f-cx*scale,height/2f-cy*scale,scale,d,100-transparency)
         val compact = scale < .21f*d
+        val distant = scale < .095f*d
+        fun showStop(s: Stop) = shown(s) && when {
+            !compact || s in path -> true
+            distant -> neighbours.getValue(s).size == 1
+            else -> s.name in hubs || neighbours.getValue(s).size == 1 ||
+                (s in interchanges && max(abs(worldX(s)),abs(worldY(s))) > 1040)
+        }
         val unit = (scale*3).coerceIn(.37f*d,d)
-        val fade = if (path.size < 2) 245 else 147
+        val fade = if (path.size < 2) 245 else if (p.dark) 92 else 78
         paint.style = Paint.Style.STROKE
+        transform.setScale(scale,scale)
+        transform.postTranslate(width/2f-cx*scale,height/2f-cy*scale)
+        itinerary.rewind()
+        corridors.rewind()
+        footpaths.rewind()
         fun stroke(a: Stop,b: Stop,selected: Boolean) {
+            if (!selected && (!shown(a) || !shown(b))) return
             val transfer = a.line != b.line
-            if (compact && transfer && !selected) return
+            if (transfer && !selected && (!showStop(a) || !showStop(b))) return
             val thickness = when {
                 compact && selected -> 4*d
-                compact && a.line in rings -> 3.2f*d
-                compact -> if (a.line.startsWith("D")) 1.2f*d else 1.9f*d
+                distant -> if (a.line.startsWith("D")) 1.35f*d else 2*d
+                compact && a.line in rings -> 4.4f*d
+                compact -> if (a.line.startsWith("D")) 1.5f*d else 3.2f*d
                 transfer -> if (selected) 4*d else 2*unit
                 selected -> 7*d
                 a.line.startsWith("D") -> 3*unit
@@ -228,7 +292,10 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             segment.rewind()
             segment.moveTo(ax,ay)
             val ring = if (city.diagram && !transfer) rings[a.line] else null
-            if (ring != null) {
+            val track = if (city.diagram && !transfer) diagram.track(a.id,b.id) else null
+            if (track != null) {
+                track.transform(transform,segment)
+            } else if (ring != null) {
                 oval.set(ring)
                 oval.left = width/2f+(ring.left-cx)*scale
                 oval.right = width/2f+(ring.right-cx)*scale
@@ -243,23 +310,69 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
                 segment.cubicTo(ax+(bx-x(prev))*.14f,ay+(by-y(prev))*.14f,
                     bx+(ax-x(next))*.14f,by+(ay-y(next))*.14f,bx,by)
             }
-            paint.color = if (selected && p.dark) Color.WHITE else paper
-            paint.strokeWidth = thickness + (if (selected) 3*d else 2*unit)
+            if (transfer && !selected) {
+                val span = hypot(bx-ax,by-ay)
+                if (span < 2*d) return
+                val link = if (span < (if (compact) 19 else 36)*d) corridors else footpaths
+                link.addPath(segment)
+                return
+            }
+            if (selected) itinerary.addPath(segment)
+            paint.color = if (transfer && selected) p.ink else paper
+            paint.strokeWidth = if (transfer && selected) 17*d else thickness + (if (selected) 3*d else 2*unit)
+            if (!compact || selected) canvas.drawPath(segment,paint)
+            paint.color = if (transfer && selected) Color.WHITE else if (transfer) p.muted else color(a)
+            paint.alpha = if (selected) 255 else if (compact && a.line.startsWith("D")) fade*2/3 else fade
+            paint.strokeWidth = if (transfer && selected) 14*d else thickness
             canvas.drawPath(segment,paint)
-            paint.color = if (transfer) p.muted else color(a)
-            paint.alpha = if (selected) 255 else fade
-            paint.strokeWidth = thickness
-            canvas.drawPath(segment,paint)
+            if (!transfer && a.line == "14") {
+                paint.color = paper
+                paint.strokeWidth = thickness * .38f
+                canvas.drawPath(segment,paint)
+            }
         }
-        net.legs.forEach { stroke(it.a,it.b,false) }
-        for (i in 1..min(path.lastIndex,visibleEdges)) stroke(path[i-1],path[i],true)
+        for (leg in net.legs) if (!leg.transfer) stroke(leg.a,leg.b,false)
+        if (city.diagram) {
+            for (i in group.indices) group[i] = i
+            for ((a,b) in orderedTransfers) {
+                if (!showStop(a) || !showStop(b)) continue
+                val first = root(a.id)
+                val second = root(b.id)
+                if (first == second) continue
+                group[first] = second
+                stroke(a,b,false)
+            }
+        } else for (leg in transfers) stroke(leg.a,leg.b,false)
+        // Outline the whole junction before filling it so links join without internal seams.
+        paint.color = p.muted
+        paint.alpha = if (path.isEmpty()) 210 else 65
+        paint.strokeWidth = 1.8f*unit
+        paint.pathEffect = walk
+        canvas.drawPath(footpaths,paint)
+        paint.pathEffect = null
+        paint.color = p.ink
+        paint.alpha = if (path.isEmpty()) 210 else 65
+        paint.strokeWidth = if (compact) 9*d else 13*unit
+        canvas.drawPath(corridors,paint)
+        paint.color = paper
+        paint.strokeWidth = if (compact) 6*d else 9*unit
+        canvas.drawPath(corridors,paint)
+        for (transfer in listOf(false,true)) {
+            for (i in 1..min(path.lastIndex,visibleEdges)) {
+                if ((path[i-1].line != path[i].line) == transfer) stroke(path[i-1],path[i],true)
+            }
+        }
+        viewport.set(0,0,width,height)
+        clearance.getFillPath(itinerary,footprint)
+        routeArea.setPath(footprint,viewport)
         paint.style = Paint.Style.FILL
         labels.clear()
         occupied.clear()
-        occupied.add(boxes[0].apply { set(0f,0f,width.toFloat(),68*d) })
-        occupied.add(boxes[1].apply { set(width-68*d,height/2f-86*d,width.toFloat(),height/2f+86*d) })
-        if (compact && path.isEmpty()) {
+        occupied.add(boxes[0].apply { set(0f,0f,width.toFloat(),110*d) })
+        occupied.add(boxes[1].apply { set(0f,height-20*d,175*d,height.toFloat()) })
+        if (compact && !distant && path.isEmpty()) {
             for ((line,bounds) in rings) {
+                if (line=="14" && layers.getBoolean("hideRing",false)) continue
                 val s = net.stops.first { it.line == line }
                 val px = width/2f+(bounds.centerX()-cx)*scale
                 val py = height/2f+(bounds.top-cy)*scale
@@ -275,11 +388,11 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             }
         }
         val visible = net.stops.filter {
-            (!compact || it.name in hubs || it in path) &&
+            showStop(it) &&
                 x(it) in 0f..width.toFloat() && y(it) in 0f..height.toFloat()
         }
         displayed = visible
-        if (transparency < 100 && scale > .70f*d) {
+        if (!city.diagram && transparency < 100 && scale > .70f*d) {
             val ox = width/2f-cx*scale
             val oy = height/2f-cy*scale
             occupied.add(boxes[2].apply {
@@ -289,47 +402,94 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
                 set(ox-21*scale-39*d,oy+78*scale-16*d,ox-21*scale+39*d,oy+78*scale+16*d)
             })
         }
-        for (s in visible) {
+        fun diameterBadge(s: Stop) = distant && path.isEmpty() && s.line.startsWith("D")
+        val reserved = occupied.toMutableList()
+        for (s in visible.sortedBy { it in path }) {
             val end = s == path.firstOrNull() || s == path.lastOrNull()
-            val r = if (end) 15*d else if (compact) 3.5f*d else 5*unit
-            if (end) {
+            val badge = diameterBadge(s)
+            val r = when {
+                end -> 15*d
+                badge -> 11*d
+                s in path -> 6*d
+                compact -> 4*d
+                s in interchanges -> 5.6f*unit
+                else -> 4.4f*unit
+            }
+            if (end || badge) {
                 paint.color = Color.WHITE
                 canvas.drawCircle(x(s),y(s),r+2*d,paint)
             }
             paint.color = color(s)
             paint.alpha = if (s in path) 255 else fade
             canvas.drawCircle(x(s),y(s),r,paint)
-            paint.color = paper
-            if (end) {
-                paint.color = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE,color(s)) >= 3) Color.WHITE else Color.BLACK
+            paint.color = if (s in path) Color.WHITE else paper
+            if (end || badge) {
+                paint.color = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE,color(s)) >= 4.5) Color.WHITE else Color.BLACK
                 paint.typeface = Typeface.DEFAULT_BOLD
-                paint.textSize = 15*d
+                paint.textSize = if (badge) 10*d else 15*d
                 paint.textAlign = Paint.Align.CENTER
-                canvas.drawText(if (s == path.first()) "А" else "Б",x(s),y(s)+5*d,paint)
-            } else canvas.drawCircle(x(s),y(s),3*unit,paint)
+                val title = if (badge) s.line else if (s == path.first()) "А" else "Б"
+                canvas.drawText(title,x(s),y(s)-(paint.ascent()+paint.descent())/2,paint)
+            } else canvas.drawCircle(x(s),y(s),if (s in path) 3.5f*d else if (compact) 2*d else 3*unit,paint)
             occupied.add(boxes[occupied.size].apply { set(x(s)-r,y(s)-r,x(s)+r,y(s)+r) })
+            if (s in path) reserved.add(occupied.last())
         }
         paint.textAlign = Paint.Align.LEFT
-        for (s in visible.sortedBy { if (it == path.firstOrNull() || it == path.lastOrNull()) 0 else if (it in path) 1 else 2 }) {
+        val changes = path.zipWithNext().filter { (a,b) -> a.line != b.line }.flatMap { listOf(it.first,it.second) }
+        for (s in visible.sortedBy { when (it) {
+            path.firstOrNull(),path.lastOrNull() -> 0
+            in changes -> 1+changes.indexOf(it)
+            in path -> changes.size+1
+            in interchanges -> changes.size+2
+            else -> changes.size+3
+        } }) {
+            if (distant && s !in path && (!s.line.startsWith("D") || path.isNotEmpty())) continue
+            if (layers.getBoolean("hideText",false) && s !in path) continue
             if (labels.keys.any { it.name == s.name && hypot(x(it)-x(s),y(it)-y(s)) < 85*d }) continue
             val end = s == path.firstOrNull() || s == path.lastOrNull()
             paint.typeface = if (s in path) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            paint.textSize = (if (end) 15 else if (s in path) 14 else if (compact) 11 else 12)*d*labelScale
+            paint.textSize = (if (end) 16f else if (s in path) 14f else (10f+scale/d*4).coerceIn(11f,14f))*d*labelScale
             val w = paint.measureText(s.name)
-            val gap = if (end) 18*d else 8*d
-            for (side in 0..3) {
-                val left = when(side) { 0 -> x(s)+gap; 1 -> x(s)-gap-w; else -> (x(s)-w/2).coerceIn(3*d,max(3*d,width-w-3*d)) }
-                val top = when(side) { 2 -> y(s)+gap; 3 -> y(s)-gap-18*d; else -> y(s)-9*d }
+            val h = paint.fontSpacing+2*d
+            val gap = if (end) 20*d else if (s in changes || diameterBadge(s)) 15*d else 9*d
+            val avoid = if (s in path) reserved else occupied
+            // Only route labels may fall back to crossing the stroke in tight spaces.
+            val attempts = if (s in path) 14 else 8
+            for (candidate in 0 until (if (s in path) attempts+8 else attempts)) {
+                val side = when {
+                    diameterBadge(s) -> candidate xor 2
+                    candidate < attempts -> candidate
+                    else -> candidate-attempts
+                }
+                val left = when(side) {
+                    8,9 -> (x(s)-w).coerceIn(3*d,max(3*d,width-w-3*d))
+                    10,12 -> x(s)+22*d
+                    11,13 -> x(s)-22*d-w
+                    0,4,6 -> x(s)+gap
+                    1,5,7 -> x(s)-gap-w
+                    else -> (x(s)-w/2).coerceIn(3*d,max(3*d,width-w-3*d))
+                }
+                val top = when(side) {
+                    8 -> y(s)+gap
+                    9 -> y(s)-gap-h
+                    10,11 -> y(s)+gap+10*d
+                    12,13 -> y(s)-gap-10*d-h
+                    2,4,5 -> y(s)+gap
+                    3,6,7 -> y(s)-gap-h
+                    else -> y(s)-h/2
+                }
                 val rect = boxes[occupied.size]
-                rect.set(left-2*d,top,left+w+2*d,top+18*d)
-                if (rect.left < 0 || rect.right > width || rect.bottom > height || occupied.any { RectF.intersects(rect,it) }) continue
+                rect.set(left-2*d,top,left+w+2*d,top+h)
+                if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height || avoid.any { RectF.intersects(rect,it) }) continue
+                if (candidate < attempts && crossesRoute(rect)) continue
+                if (s in path) reserved.add(rect)
                 paint.color = paper
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 4*d
-                canvas.drawText(s.name,left,top+13*d,paint)
+                canvas.drawText(s.name,left,top+d-paint.ascent(),paint)
                 paint.style = Paint.Style.FILL
                 paint.color = if (s in path || compact) p.ink else p.muted
-                canvas.drawText(s.name,left,top+13*d,paint)
+                canvas.drawText(s.name,left,top+d-paint.ascent(),paint)
                 labels[s] = rect
                 occupied.add(rect)
                 break
@@ -344,18 +504,24 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         for (leg in net.legs) {
             val a = leg.a
             val b = leg.b
-            if (city.diagram && a.line in rings || leg.transfer || a.line in numbered || a in path || b in path) continue
+            if (!shown(a) || city.diagram && a.line in rings || leg.transfer || a.line in numbered || a in path || b in path) continue
             val mx = (x(a)+x(b))/2
             val my = (y(a)+y(b))/2
             if (mx !in 14*d..width-14*d || my !in 14*d..height-14*d ||
                 hypot(x(a)-x(b),y(a)-y(b)) < 52*d) continue
             val prev = opposite(a,b)
             val next = opposite(b,a)
-            val px = mx + .0525f*(x(b)-x(prev)+x(a)-x(next))
-            val py = my + .0525f*(y(b)-y(prev)+y(a)-y(next))
+            val track = if (city.diagram) diagram.track(a.id,b.id) else null
+            if (track != null) {
+                measure.setPath(track,false)
+                if (!measure.getPosTan(measure.length/2,midpoint,null)) continue
+                transform.mapPoints(midpoint)
+            }
+            val px = if (track != null) midpoint[0] else mx + .0525f*(x(b)-x(prev)+x(a)-x(next))
+            val py = if (track != null) midpoint[1] else my + .0525f*(y(b)-y(prev)+y(a)-y(next))
             val rect = boxes[occupied.size]
             rect.set(px-13*d,py-13*d,px+13*d,py+13*d)
-            if (occupied.any { RectF.intersects(it,rect) }) continue
+            if (occupied.any { RectF.intersects(it,rect) } || crossesRoute(rect)) continue
             occupied.add(rect)
             numbered.add(a.line)
             paint.color = paper

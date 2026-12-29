@@ -62,6 +62,11 @@ internal class MetroBackdrop(private val dark: Boolean, input: java.io.InputStre
             c.drawPath(path,pen)
         }
         val paths = layers[if (diagram) 1 else 0]
+        if (diagram) {
+            layer(paths.getValue('M'),0x91d3fa,0x245e82,16f.coerceIn(3f/zoom,18f/zoom))
+            c.restore()
+            return
+        }
         layer(paths.getValue('P'),0xb8dfac,0x16554d)
         layer(paths.getValue('M'),0x68c3ff,0x166ca2,16f.coerceIn(2f/zoom,26f/zoom))
         layer(paths.getValue('W'),0x84ceff,0x276996,5f.coerceIn(1f/zoom,10f/zoom))

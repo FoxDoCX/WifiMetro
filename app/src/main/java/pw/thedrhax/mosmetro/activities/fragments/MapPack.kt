@@ -121,6 +121,7 @@ internal class MapPack private constructor(val version: Int, private val files: 
                 throw e
             }
             cached = pack
+            runCatching { Updates.record(c,old,pack) }
             return true
         }
         @Synchronized fun revert(c: Context) {

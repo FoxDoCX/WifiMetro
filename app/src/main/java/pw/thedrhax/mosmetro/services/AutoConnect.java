@@ -62,11 +62,12 @@ public final class AutoConnect {
         Context app = context.getApplicationContext();
         boolean enabled = isEnabled(app);
 
+        watchLoss(app, enabled);
         if (enabled && callbackIntent(app, PendingIntent.FLAG_NO_CREATE) == null) {
             registerCallback(app);
         }
 
-        if (enabled && isPersistent(app)) {
+        if (enabled && isPersistent(app) && canMonitor(app)) {
             Util.startService(app, new Intent(app, ReceiverService.class));
         }
     }
@@ -75,6 +76,7 @@ public final class AutoConnect {
     public static void apply(@NonNull Context context, boolean enabled, boolean persistent) {
         Context app = context.getApplicationContext();
 
+        watchLoss(app, enabled);
         if (enabled) {
             registerCallback(app);
         } else {
@@ -82,7 +84,7 @@ public final class AutoConnect {
         }
 
         Intent receiver_service = new Intent(app, ReceiverService.class);
-        if (enabled && persistent) {
+        if (enabled && persistent && canMonitor(app)) {
             Util.startService(app, receiver_service);
         } else {
             app.stopService(receiver_service);
@@ -94,6 +96,12 @@ public final class AutoConnect {
         }
 
         refreshUi(app);
+    }
+
+    // Avoid starting a foreground service that would immediately stop for missing permissions.
+    private static boolean canMonitor(Context app) {
+        return prefs(app).getBoolean("pref_location_ignore_autoconnect", false)
+                || new pw.thedrhax.util.PermissionUtils(app).canReadWifiSsid();
     }
 
     public static void refreshUi(@NonNull Context context) {
@@ -115,6 +123,37 @@ public final class AutoConnect {
 
     private static PendingIntent callbackIntent(Context context) {
         return callbackIntent(context, PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private static ConnectivityManager.NetworkCallback lossWatcher;
+
+    // Android can release a delivered PendingIntent request. Arm a fresh
+    // request on disconnect, never from onAvailable (which would loop).
+    private static synchronized void watchLoss(Context app, boolean enabled) {
+        ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
+        if (cm == null || enabled == (lossWatcher != null)) return;
+        if (!enabled) {
+            try { cm.unregisterNetworkCallback(lossWatcher); }
+            catch (IllegalArgumentException ignored) {}
+            lossWatcher = null;
+            return;
+        }
+        ConnectivityManager.NetworkCallback watcher = new ConnectivityManager.NetworkCallback() {
+            @Override public void onLost(@NonNull android.net.Network network) {
+                if (isEnabled(app)) registerCallback(app);
+                StatusWidget.updateAll(app);
+            }
+            @Override public void onCapabilitiesChanged(@NonNull android.net.Network network,
+                    @NonNull NetworkCapabilities caps) {
+                StatusWidget.updateAll(app);
+            }
+        };
+        try {
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), watcher,
+                    new android.os.Handler(android.os.Looper.getMainLooper()));
+            lossWatcher = watcher;
+        } catch (RuntimeException ex) { Logger.log(Logger.LEVEL.DEBUG, ex); }
     }
 
     private static void registerCallback(Context context) {

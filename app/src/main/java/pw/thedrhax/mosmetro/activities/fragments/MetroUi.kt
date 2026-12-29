@@ -64,6 +64,7 @@ object MetroUi {
         val c = content.context
         val p = Palette(c)
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        if(p.oled) { root.setBackgroundColor(0xff000000.toInt()); content.setBackgroundColor(0xff000000.toInt()); f.listView.setBackgroundColor(0xff000000.toInt()) }
         root.addView(content, LinearLayout.LayoutParams(-1,0,1f))
         val stats = ScrollView(c)
         root.addView(stats, LinearLayout.LayoutParams(-1,0,1f))
@@ -102,7 +103,9 @@ object MetroUi {
             stats.visibility = if (index == 2) View.VISIBLE else View.GONE
             panel.visibility = if (index == 1) View.VISIBLE else View.GONE
             (f.requireActivity() as androidx.appcompat.app.AppCompatActivity).supportActionBar
-                ?.setTitle(if (index == 1) R.string.map_title else R.string.app_name)
+                ?.apply {
+                    if(index==1) hide() else { setTitle(R.string.app_name); show() }
+                }
             if (index == 1 && panel.childCount > 0 && (panel.getChildAt(0) as MetroPanel).stale()) panel.removeAllViews()
             if (index == 1 && panel.childCount == 0) panel.addView(MetroPanel(p))
             if (index == 2) {
@@ -111,7 +114,7 @@ object MetroUi {
                     addView(TextView(c).apply {
                         setTextColor(p.ink)
                         textSize = 16f
-                        text = "Мои поездки\n\n"+TripStats.summary(c)
+                        text = "Мои поездки\n\n"+TripStats.summary(c)+"\n\n"+RadioStats.report(c)
                         setPadding(0,p.dp(20),0,p.dp(12))
                     })
                     addView(Button(c).apply {

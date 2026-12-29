@@ -23,6 +23,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private var via = saved("via")
     private var from = saved("from")
     private var to = saved("to")
+    private var budget = false
     private var mode = MetroNetwork.Mode.FAST
     private val map = MetroCanvas(p,net,pack) { stationInfo(it) }
     private val ru = resources.configuration.locales[0].language == "ru"
@@ -69,6 +70,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             },dp(52),-2)
         }
         frame.addView(bar,FrameLayout.LayoutParams(-1,-2).apply { setMargins(dp(14),dp(12),dp(14),0) })
+        val controls = column()
         val adjust = LinearLayout(context).apply {
             visibility = GONE
             gravity = Gravity.CENTER_VERTICAL
@@ -100,29 +102,37 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 }
             })
         }
-        val choices = LinearLayout(context)
         adjust.addView(column().apply {
-            setPadding(0,dp(8),0,0)
             addView(percent)
             addView(slider,-1,dp(48))
-            addView(choices.apply {
-                listOf(tr("Схема","Diagram"),tr("Карта","Map")).forEachIndexed { i,title ->
-                    addView(button(title,14) {
-                        map.city.diagram = i == 0
-                        prefs.edit().putBoolean("diagram",map.city.diagram).apply()
-                        adjust.visibility = GONE
-                        bar.visibility = VISIBLE
-                        if (map.path.isEmpty()) map.overview() else map.animateFit()
-                    }.apply {
-                        setTextColor(p.accent)
-                        background = p.shape(p.selection)
-                    },weight())
-                }
-            },-1,-2)
         },weight())
+        val choices=LinearLayout(context).apply {
+            background=p.shape(p.surface,24)
+            elevation=dp(2).toFloat()
+            setPadding(dp(3),dp(3),dp(3),dp(3))
+        }
+        fun highlight(){
+            for(i in 0..1) (choices.getChildAt(i) as TextView).apply {
+                isSelected=map.city.diagram==(i==0)
+                background=p.shape(if(isSelected) p.accent else p.surface,20)
+                setTextColor(if(isSelected) p.surface else p.muted)
+                setTypeface(null,if(isSelected) Typeface.BOLD else Typeface.NORMAL)
+            }
+        }
+        listOf(tr("Схема","Diagram"),tr("Карта","Map")).forEachIndexed { i,title ->
+            choices.addView(button(title,14){
+                map.city.diagram=i==0
+                prefs.edit().putBoolean("diagram",map.city.diagram).apply()
+                highlight()
+                if(map.path.isEmpty()) map.overview() else map.animateFit()
+            },dp(98),dp(36))
+        }
+        frame.addView(choices,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=dp(68) })
         adjust.addView(button("✓",23) {
             adjust.visibility = GONE
+            controls.visibility = GONE
             bar.visibility = VISIBLE
+            choices.visibility=VISIBLE
         }.apply {
             contentDescription = str(android.R.string.ok)
             setTextColor(p.accent)
@@ -134,7 +144,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         bar.addView(button("") {
             bar.visibility = GONE
             adjust.visibility = VISIBLE
-            for (i in 0..1) choices.getChildAt(i).background = p.shape(if (map.city.diagram == (i == 0)) p.selection else p.surface)
+            controls.visibility = VISIBLE
+            choices.visibility=GONE
         }.apply {
             contentDescription = str(R.string.map_transparency)
             setCompoundDrawablesWithIntrinsicBounds(R.drawable.metro_layers,0,0,0)
@@ -142,6 +153,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(this,android.content.res.ColorStateList.valueOf(p.accent))
         },dp(48),-2)
         map.city.diagram = prefs.getBoolean("diagram",true)
+        highlight()
+        bar.addView(button(if(p.dark) "☀" else "☾",21){
+            activity()?.let { pw.thedrhax.util.ThemeUtils.toggle(it) }
+        }.apply { contentDescription=tr("Сменить тему","Toggle theme") },dp(40),-2)
         frame.addView(label("© OpenStreetMap contributors · ODbL",10,p.muted).apply {
             setPadding(dp(6),dp(2),dp(6),dp(2))
             background = p.shape(p.surface,6)
@@ -150,7 +165,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 menu("OpenStreetMap",ScrollView(context).apply { addView(label(credits,14)) },android.R.string.ok).show()
             }
         },FrameLayout.LayoutParams(-2,-2,Gravity.START or Gravity.BOTTOM))
-        val controls = column().apply {
+        controls.apply {
             background = p.shape(p.surface)
             elevation = dp(3).toFloat()
             addView(button("+",24) { map.zoom(1.6f) },-1,-2)
@@ -164,6 +179,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 setTextColor(p.accent)
             },-1,-2)
         }
+        controls.visibility=GONE
         frame.addView(controls,FrameLayout.LayoutParams(dp(48),-2,Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(12) })
         card.orientation = VERTICAL
         card.background = p.shape(p.surface,22)
@@ -214,7 +230,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             if (i == last) return
             last = i
             Journey.progress(context,route,clock)
-            current.text = path[i].line+" · "+path[i].name
+            val stopsLeft = path.drop(i).zipWithNext().count { it.first.line==it.second.line }
+            current.text = path[i].line+" · "+path[i].name+"\nОсталось перегонов · "+stopsLeft
             val next = path.getOrNull(i+1)
             upcoming.text = if (next == null) "" else
                 (if (i+1 in route.changes) tr("Пересадка → ","Transfer → ") else tr("Далее · ","Next · "))+next.name
@@ -222,7 +239,9 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             val stop = path[end]
             val cars = if (end > 0 && stop.line == path[end-1].line)
                 carHint(stop,path[end-1],path.getOrNull(end+1)?.takeIf { it.line != stop.line }) else ""
-            hint.text = "\n"+stop.name+"\n"+cars
+            val side = if(end>0) prefs.getInt("doors:"+path[end-1].key+">"+stop.key,0) else 0
+            hint.text = "\n"+stop.name+"\n"+cars+listOf("","\nВыход слева","\nВыход справа","\nВыход с двух сторон")[side]+
+                (if(side==0) "" else " · моя отметка")
             if (ready && !clock.paused) voice?.speak(current.text.toString()+". "+upcoming.text,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"stop")
         }
         body.addView(button("Размер станции · А / АА",14) {
@@ -411,6 +430,12 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val prefs = MapSync.source(context)
         val body = column()
         val url = prefs.getString("url","").orEmpty()
+        val history = prefs.getString("changes34","").orEmpty()
+        if(history.isNotEmpty()) body.addView(button("История обновлений",14){
+            val list = column()
+            list.addView(label(history,15))
+            sheet("Установленные пакеты",list)
+        })
         val current = data.rate()
         val labels = listOf("Карта","Тарифы","Расписание","Пересадки","Закрытия")
         for ((i,file) in DataFeed.names.withIndex()) {
@@ -601,8 +626,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val outer = CheckBox(context).apply { text = "Пригород"; setTextColor(p.ink) }
         val result = label("",16,p.accent)
         fun compare() {
-            val price = cost.text.toString().toLongOrNull() ?: 0
-            val trips = count.text.toString().toLongOrNull() ?: 0
+            val price = cost.text.toString().toLongOrNull()?.takeIf { it in 1..100000000 } ?: 0
+            val trips = count.text.toString().toLongOrNull()?.takeIf { it in 0..1000000 } ?: 0
             val unit = if (outer.isChecked) rate.suburb else rate.city
             result.text = if (price<=0 || unit<=0) "Сравните билеты одной зоны" else
                 "Проездной выгоднее от "+(price/unit+1)+" поездок"+
@@ -615,9 +640,22 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }
         cost.doAfterTextChanged { prefs.edit().putString("pass",it.toString()).apply(); compare() }
         count.doAfterTextChanged { compare() }
-        outer.setOnCheckedChangeListener { _,_ -> compare() }
+
         compare()
         listOf(cost,count,outer,result).forEach { body.addView(it) }
+        val daily = input("Поездок в день · от 1 до 100")
+        val forecast = label("",15,p.accent)
+        fun project() {
+            val n = daily.text.toString().toIntOrNull()?.takeIf { it in 1..100 }
+            val unit = if (outer.isChecked) rate.suburb else rate.city
+            forecast.text = if(n==null) "Прогноз при ежедневных поездках" else
+                "7 дней ≈ " + TravelRules.costForDays(n,unit,7) + " ₽ · этот месяц ≈ " + TravelRules.costForDays(n,unit,java.time.YearMonth.now(java.time.ZoneId.of("Europe/Moscow")).lengthOfMonth())+" ₽"
+        }
+        daily.doAfterTextChanged { project() }
+        outer.setOnCheckedChangeListener { _,_ -> compare(); project() }
+        body.addView(daily)
+        body.addView(forecast)
+        project()
         val timer = Chronometer(context).apply {
             isCountDown = true
             setTextColor(p.accent)
@@ -688,7 +726,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val history = label("",14)
         fun refresh() {
             val marks = (0..23).mapNotNull { h -> levels.getOrNull(prefs.getInt(key+h,-1))?.let { "$h ч · $it" } }
-            history.text = if (marks.isEmpty()) "За этот день недели отметок пока нет" else marks.joinToString("\n")
+            val estimate = Crowd.estimate(prefs,s.key,now.dayOfWeek.value,now.hour)
+            history.text = (estimate?.let { "В этот час по "+(if(now.dayOfWeek.value<=5) "будням" else "выходным")+" ≈ "+it+"\n" } ?: "") + if (marks.isEmpty()) "За этот день недели отметок пока нет" else marks.joinToString("\n")
         }
         val choices = LinearLayout(context)
         levels.forEachIndexed { i,title -> choices.addView(button(title,14) {
@@ -717,6 +756,14 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         fun state(v: Boolean?) = when(v) { true -> "включён"; false -> "выключен"; null -> "нет данных" }
         val status = TravelWidget.wifi(context)
         body.addView(label(status,19,p.accent))
+        body.addView(label(RadioStats.report(context),14,p.muted))
+        val wifiPrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        body.addView(CheckBox(context).apply {
+            text = "Повторять вход при потере интернета · со следующего запуска службы"
+            setTextColor(p.ink)
+            isChecked = wifiPrefs.getBoolean("pref_internet_check",true)
+            setOnCheckedChangeListener { _,v -> wifiPrefs.edit().putBoolean("pref_internet_check",v).apply() }
+        })
         body.addView(label("\nVPN · "+state(vpn)+"\nЧастный DNS · "+state(dns),16))
         val s = from
         if (s!=null) {
@@ -743,6 +790,33 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         option("Тройка · расходы и пересадки") { wallet() }
         option("Диагностика Wi-Fi") { diagnostics() }
         option("Станции · заметки и загруженность") { searchPlace("info") }
+        val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+        if(widgetManager.isRequestPinAppWidgetSupported){
+            for((name,provider) in listOf("Маршруты" to TravelWidget::class.java,"Wi-Fi" to WifiWidget::class.java)){
+                option("Добавить виджет · "+name){
+                    widgetManager.requestPinAppWidget(android.content.ComponentName(context,provider),null,null)
+                }
+            }
+        }
+        heading("В пути")
+        for ((key,title) in listOf("early" to "Будильник за две станции вместо одной",
+            "starAlert" to "Закрытия избранных · офлайн",
+            "hideD" to "Скрыть МЦД","hideRing" to "Скрыть МЦК","hideText" to "Скрыть названия вне маршрута")) {
+            body.addView(CheckBox(context).apply {
+                text = title
+                setTextColor(p.ink)
+                isChecked = prefs.getBoolean(key,false)
+                setOnCheckedChangeListener { _,on ->
+                    prefs.edit().putBoolean(key,on).apply()
+                    map.invalidate()
+                    if (key=="starAlert") {
+                        if(on && context.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled()!=true)
+                            Toast.makeText(context,"Разрешите уведомления WifiMetro в настройках Android",Toast.LENGTH_LONG).show()
+                        Updates.schedule(context)
+                    }
+                }
+            })
+        }
         heading(tr("Карта","Map"))
         option(if (card.visibility == GONE) tr("Вернуть панель","Show panel") else tr("На весь экран","Full screen")) {
             card.visibility = if (card.visibility == GONE) VISIBLE else GONE
@@ -757,10 +831,14 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             toolsMenu()
         }
         for ((key,title) in listOf("autoTheme" to tr("Тема системы","System theme"),
-            "oled" to tr("AMOLED · тёмная карта","AMOLED · dark map"),"dynamic" to "Material You · Android 12+")) {
+            "oled" to tr("AMOLED · чёрный фон","AMOLED · dark map"),"dynamic" to "Material You · Android 12+")) {
             if (key == "dynamic" && android.os.Build.VERSION.SDK_INT < 31) continue
             val active = prefs.getBoolean(key,false)
             option((if (active) "✓ " else "")+title) {
+                if(key=="oled" && !active) {
+                    androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean("pref_dark_theme",true).apply()
+                    prefs.edit().putBoolean("autoTheme",false).apply()
+                }
                 prefs.edit().putBoolean(key,!active).apply()
                 activity()?.recreate()
             }
@@ -1107,6 +1185,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             val active = saved(key)==s
             shortcuts.addView(button((if (active) "✓ " else "+ ")+name,14) {
                 prefs.edit().putString(key,if (active) null else s.key).apply()
+                TravelWidget.refresh(context)
                 opened?.dismiss()
                 update()
             },weight())
@@ -1210,6 +1289,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                     addView(button(if (s.key in stars) "★" else "☆",24) {
                         if (!stars.add(s.key)) stars.remove(s.key)
                         prefs.edit().putStringSet("stars",stars.toSet()).apply()
+                        Updates.alert(context)
+                        TravelWidget.refresh(context)
                         refresh()
                     }.apply {
                         setTextColor(if (s.key in stars) p.accent else p.muted)
@@ -1227,13 +1308,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private fun update() {
         if (via == from || via == to) via = null
         prefs.edit().putString("via",via?.key).putString("from",from?.key).putString("to",to?.key).apply()
+        TravelWidget.refresh(context)
         val a = from
         val b = to
         val blocked = data.active().map { it.key }.toSet()
-        val route = if (a != null && b != null) net.available(a,b,mode,blocked,via) else null
+        fun variants(origin: Stop,dest: Stop) = MetroNetwork.Mode.values().mapNotNull {
+            net.available(origin,dest,it,blocked,via)?.let { trip -> it to trip }
+        }
+        fun cheapest(origin: Stop,dest: Stop) = variants(origin,dest).minWithOrNull(
+            compareBy<Pair<MetroNetwork.Mode,MetroNetwork.Route>> { TravelRules.fare(it.second,data.rate()).total }.thenBy { it.second.minutes })
+        val route = if (a == null || b == null) null else if (budget) cheapest(a,b)?.second else net.available(a,b,mode,blocked,via)
         map.path = route?.path ?: if (a!=null && b!=null) emptyList() else listOfNotNull(a,b)
         map.invalidate()
-        map.post { if (map.path.isEmpty()) map.overview() else map.fit() }
+        map.post { if (map.path.isEmpty()) map.overview() else map.animateFit() }
         card.removeAllViews()
         val row = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -1259,6 +1346,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             contentDescription = str(R.string.map_clear)
         },dp(48),-2)
         card.addView(row,-1,-2)
+        if(route!=null) row.visibility=GONE
         via?.let { v -> card.addView(button("Через "+v.name+"   ×",14) { via = null; update() },-1,-2) }
         if (route == null) {
             if (a!=null && b!=null) card.addView(label("Маршрут недоступен с учётом закрытий",14,p.accent))
@@ -1281,17 +1369,34 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val path = route.path
         val transfers = route.changes.count { path[it].line != path[it-1].line }
         val warning = if (path.any { it.key == "D4/Новопеределкино" }) "\n"+str(R.string.map_shuttle) else ""
-        val lines = path.map { it.line }.distinct().joinToString(" → ")
         val info = context.getString(R.string.map_summary,route.minutes,path.size-1-transfers,route.changes.size)
-        card.addView(TextView(context).apply {
-            text = lines+"   ·   "+info + warning
-            setTextColor(p.muted)
-            gravity = Gravity.CENTER
-            setPadding(0,dp(2),0,dp(10))
-        },-1,-2)
-        card.addView(button(modes[mode.ordinal]+"  ▾",14) {
+        val handle=View(context).apply { background=p.shape(p.muted,3); alpha=.4f }
+        card.addView(handle,0,LayoutParams(dp(36),dp(4)).apply { gravity=Gravity.CENTER_HORIZONTAL; bottomMargin=dp(4) })
+        val summary=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
+        summary.addView(button(tr(route.minutes.toString()+" мин",route.minutes.toString()+" min"),25){
+            row.visibility=if(row.visibility==VISIBLE) GONE else VISIBLE
+        }.apply {
+            gravity=Gravity.CENTER_VERTICAL
+            setTypeface(null,Typeface.BOLD)
+            contentDescription=tr("Изменить маршрут","Edit route")
+        },weight())
+        val n=route.changes.size
+        val caption=when(n){
+            0 -> tr("Без пересадок","Direct")
+            1 -> tr("1 пересадка","1 transfer")
+            in 2..4 -> tr("$n пересадки","$n transfers")
+            else -> tr("$n пересадок","$n transfers")
+        }
+        summary.addView(button(caption+"  ▾",15) {
             val options = column()
             options.addView(button("Через станцию…") { searchPlace("via") })
+            cheapest(path.first(),path.last())?.second?.let { low ->
+                options.addView(button("Дешевле среди вариантов · "+TravelRules.fare(low,data.rate()).total+" ₽ · "+low.minutes+" мин",15) {
+                    budget = true
+                    opened?.dismiss()
+                    update()
+                })
+            }
             for (option in MetroNetwork.Mode.values()) {
                 val trip = net.available(path.first(),path.last(),option,data.active().map { it.key }.toSet(),via) ?: continue
                 val caption = context.getString(R.string.map_summary,trip.minutes,trip.path.size-1-trip.changes.count {
@@ -1301,20 +1406,40 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                     "\n≈ "+TravelRules.fare(trip,data.rate()).total+" ₽  ·  %.1f км".format(trip.path.zipWithNext().sumOf { (u,v) ->
                         kotlin.math.hypot((u.x-v.x).toDouble(),(u.y-v.y).toDouble()) } / 100),14) {
                     opened?.dismiss()
+                    budget = false
                     mode = option
                     update()
                 }.apply {
                     setPadding(dp(8),dp(10),dp(8),dp(10))
-                    if (option == mode) background = p.shape(p.selection)
+                    if (!budget && option == mode) background = p.shape(p.selection)
                 },-1,-2)
             }
             menu(tr("Варианты маршрута","Route options"),ScrollView(context).apply { addView(options) },android.R.string.cancel).show()
-        }.apply { setTextColor(p.accent) },-1,-2)
-        card.addView(button(str(R.string.map_show)) {
+        }.apply { setTextColor(p.muted) },-2,-2)
+        summary.addView(button("✎",20){ row.visibility=if(row.visibility==GONE) VISIBLE else GONE }.apply {
+            contentDescription=tr("Изменить маршрут","Edit route")
+        },dp(40),-2)
+        card.addView(summary,-1,-2)
+        if(warning.isNotEmpty()) card.addView(label(warning.trim(),13,p.accent))
+        val legRow=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL; isBaselineAligned=false }
+        fun badge(s:Stop)=label(s.line,13,if(ColorUtils.calculateContrast(Color.WHITE,s.color)>=4.5) Color.WHITE else Color.BLACK).apply {
+            gravity=Gravity.CENTER
+            setPadding(0,0,0,0)
+            setTypeface(null,Typeface.BOLD)
+            background=p.shape(s.color,16)
+        }
+        val change=route.changes.firstOrNull()
+        val desc=if(change==null) path.first().name+" → "+path.last().name else
+            path[change-1].name+" → "+path[change].name
+        legRow.addView(badge(path.first()),dp(28),dp(28))
+        legRow.addView(button(desc,14){}.apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END; setTypeface(null,Typeface.BOLD) },weight())
+        if(change!=null) legRow.addView(badge(path[change]),dp(28),dp(28))
+        card.addView(legRow,-1,-2)
+        legRow.getChildAt(1).setOnClickListener {
             if (blocked != data.active().map { it.key }.toSet()) {
                 update()
                 Toast.makeText(context,"Изменились ограничения. Маршрут пересчитан.",Toast.LENGTH_LONG).show()
-                return@button
+                return@setOnClickListener
             }
             remember(path.first(),path.last())
             val details = column()
@@ -1359,6 +1484,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 },-1,-2)
                 val next = path.getOrNull(i+1)
                 if (next!=null && (i==0 || i in route.changes)) {
+                    details.addView(label("Направление → "+next.name,14,p.accent))
                     timetable[s.key to next.key]?.let { times ->
                         details.addView(label(tr("Первый / последний · ","First / last · ")+times,13,p.muted))
                     }
@@ -1369,6 +1495,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 }
                 val arriving = i > 0 && path[i-1].line == s.line
                 if (arriving && (next == null || next.line != s.line)) {
+                    val following = next?.let { " · переход на "+it.line } ?: " · выход в город"
+                    details.addView(label("Прибытие со ст. "+path[i-1].name+following,13,p.muted))
+                    val sideKey = "doors:"+path[i-1].key+">"+s.key
+                    val sides = listOf("Сторона выхода · отметить","По моей отметке · слева","По моей отметке · справа","По моей отметке · обе стороны")
+                    val side = button(sides[prefs.getInt(sideKey,0)],14) {}
+                    side.setOnClickListener {
+                        android.app.AlertDialog.Builder(context).setTitle("Двери по ходу поезда · "+s.name)
+                            .setItems(arrayOf("Убрать отметку","Слева","Справа","Обе стороны")) { _,which ->
+                                prefs.edit().putInt(sideKey,which).apply()
+                                side.text = sides[which]
+                            }.show()
+                    }
+                    details.addView(side,-1,-2)
                     val hint = carHint(s,path[i-1],next)
                     for (line in hint.lines().filter { it.isNotBlank() }) {
                         details.addView(label(line,14,p.accent))
@@ -1378,7 +1517,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                             tr("Вагон неизвестен","Car unknown") -> 'U'
                             else -> 'M'
                         }
-                        if (part != 'U') details.addView(train(part),-1,dp(26))
+                        if (part != 'U') {
+                            details.addView(train(part),-1,dp(26))
+                            details.addView(label("Начало поезда →",13,p.muted))
+                        }
                     }
                 } else if (next == null && map.city.exits[s.id].isNotBlank()) {
                     details.addView(label(tr("Выходы · ","Exits · ")+map.city.exits[s.id],14,p.accent))
@@ -1409,6 +1551,13 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                     "Opens an estimated timer in Clock. Train location is not tracked."),13,p.muted))
             }
             menu(info,ScrollView(context).apply { addView(details,-1,-2) },android.R.string.ok).show()
+        }
+        legRow.getChildAt(1).contentDescription=desc+" · "+str(R.string.map_show)
+        card.addView(button(tr("Начать поездку","Start trip"),17){
+            if(blocked!=data.active().map { it.key }.toSet()) update() else {
+                remember(path.first(),path.last())
+                ride(route)
+            }
         }.apply {
             background = p.shape(p.accent)
             setTextColor(p.surface)

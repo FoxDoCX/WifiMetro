@@ -19,10 +19,35 @@ class TravelWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(id,PendingIntent.getActivity(c,320+index,open,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
+        val prefs=c.getSharedPreferences("metro",0)
+        val pack=MapPack.current(c)
+        val net=MetroNetwork(pack.open(c,"metro.tsv"))
+        val closed=pack.travel(c).active().map { it.key }.toSet()
+        val saved=net.stops.associateBy { it.key }
+        val origin=saved[prefs.getString("from",null)]
+        for((id,key,title) in listOf(Triple(R.id.quick_work,"office","Работа"),Triple(R.id.quick_home,"home","Дом"))){
+            val dest=saved[prefs.getString(key,null)]
+            val caption=when {
+                dest==null -> title
+                dest.key in closed -> "$title\nЗакрыто"
+                origin==null || origin==dest -> title+"\n"+dest.name
+                else -> net.available(origin,dest,MetroNetwork.Mode.FAST,closed)?.let { title+"\n≈ "+it.minutes+" мин" } ?: "$title\nНет пути"
+            }
+            views.setTextViewText(id,caption)
+        }
+        val lines=prefs.getStringSet("stars",emptySet()).orEmpty().map { it.substringBefore("/") }.toSet()
+        val affected=closed.map { it.substringBefore("/") }.filter { it in lines }.distinct()
+        if(lines.isNotEmpty() && affected.isEmpty()) views.setTextViewText(R.id.quick_star,"Линии ★\nБез закрытий")
+        if(affected.isNotEmpty()) views.setTextViewText(R.id.quick_star,"Закрытия\n"+affected.joinToString())
         manager.updateAppWidget(ids,views)
     }
 
     companion object {
+        fun refresh(c:Context){
+            val manager=AppWidgetManager.getInstance(c)
+            val ids=manager.getAppWidgetIds(ComponentName(c,TravelWidget::class.java))
+            if(ids.isNotEmpty()) TravelWidget().onUpdate(c,manager,ids)
+        }
         internal fun trip(c: Context,next: String?) {
             val manager = AppWidgetManager.getInstance(c)
             val ids = manager.getAppWidgetIds(ComponentName(c,TravelWidget::class.java))
@@ -47,8 +72,13 @@ class TravelWidget : AppWidgetProvider() {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> "Требуется вход"
                 else -> "Интернет не подтверждён"
             }
-            val db = (caps.transportInfo as? WifiInfo)?.rssi?.takeIf { it in -126..-1 }
-            return "Wi-Fi · "+status+(db?.let { " · "+it+" dBm" } ?: "")
+            val info = (caps.transportInfo as? WifiInfo) ?: runCatching {
+                @Suppress("DEPRECATION")
+                c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo
+            }.getOrNull()
+            val db = info?.rssi?.takeIf { it in -126..-1 }
+            val speed=info?.linkSpeed?.takeIf { it>0 }
+            return "Wi-Fi · "+status+(speed?.let { " · канал $it Мбит/с" } ?: "")+(db?.let { " · "+it+" dBm" } ?: "")
         }
     }
 }

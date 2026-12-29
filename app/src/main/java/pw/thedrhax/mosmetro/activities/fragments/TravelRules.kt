@@ -59,6 +59,10 @@ object TravelRules {
         return Fare(total + (if (outside) rate.suburb else rate.city),count,route.path.any(::outer))
     }
 
+    fun costForDays(trips: Int, unit: Int, days: Int): Long {
+        require(trips in 1..100 && unit in 1..10000 && days in 1..31)
+        return trips.toLong()*unit*days
+    }
     fun trainTimes(fields: List<String>,range: Boolean): String {
         require(fields.size==4)
         if (range) {

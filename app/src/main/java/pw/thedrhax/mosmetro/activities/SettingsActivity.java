@@ -111,6 +111,7 @@ public class SettingsActivity extends AppCompatActivity {
                 public void onResult(@Nullable UpdateChecker.Release result) {
                     pref_updater_check.setEnabled(true);
                     if (result == null) {
+                        if (!manual) return;
                         Toast.makeText(SettingsActivity.this,
                                 getString(R.string.error, getString(R.string.auth_error_server)),
                                 Toast.LENGTH_SHORT).show();

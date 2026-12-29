@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/metro_surface" android:padding="6dp">
+<TextView android:id="@+id/radio_status" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:textColor="#FFFFFF" android:text="Wi-Fi"/>
+<TextView android:id="@+id/radio_connect" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center" android:textColor="#65E5CC" android:text="Подключиться"/>
+</LinearLayout>

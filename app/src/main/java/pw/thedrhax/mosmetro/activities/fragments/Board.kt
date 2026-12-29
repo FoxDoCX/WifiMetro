@@ -36,15 +36,36 @@ internal object Board {
             }) }
             box.addView(line,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = p.dp(8) })
         }
-        val hour = java.time.LocalTime.now().hour
+        val title = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM",java.util.Locale("ru")))
         box.addView(TextView(c).apply {
-            text = when (hour) { in 5..11 -> "Доброе утро"; in 12..17 -> "Добрый день"; in 18..22 -> "Добрый вечер"; else -> "Доброй ночи" }
+            text = "Поездки · "+title
             setTextColor(p.ink)
             textSize = 23f
             setPadding(0,p.dp(4),0,p.dp(12))
             isAccessibilityHeading = true
         })
         val start = stations[prefs.getString("from",null)]
+        val allowed = c.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED
+        val lastFix = if (!allowed) null else try {
+            val lm = c.getSystemService(android.location.LocationManager::class.java)
+            lm?.let { manager -> manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.filter {
+                it.hasAccuracy() && it.accuracy<1000 && (android.os.SystemClock.elapsedRealtimeNanos()-it.elapsedRealtimeNanos) in 0L..120000000000L
+            }.maxByOrNull { it.elapsedRealtimeNanos } }
+        } catch (_: SecurityException) { null } catch (_: IllegalArgumentException) { null }
+        val near = lastFix?.let { loc ->
+            fun distance(s: MetroNetwork.Stop) = kotlin.math.hypot((loc.longitude-37.62)*6250-s.x,(55.755-loc.latitude)*11100-s.y)*10
+            net.stops.minByOrNull(::distance)?.takeIf { distance(it)<15000 }?.let { it.name+" · ≈ "+distance(it).toInt()+" м" }
+        }
+        row(cell(near ?: "Найти ближайшую станцию","location",16).apply {
+            setTextColor(p.accent)
+            gravity = Gravity.CENTER
+        })
+        val now=java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Moscow"))
+        if(start!=null){
+            Crowd.estimate(prefs,start.key,now.dayOfWeek.value,now.hour)?.let {
+                row(cell(start.name+" · ≈ "+it+"\nВ этот час по "+if(now.dayOfWeek.value<=5) "будням" else "выходным","tools",14))
+            }
+        }
         val pending = start!=null && stations[prefs.getString("to",null)]==null
         row(cell(if (pending) "Куда едем?" else "Отправление","search",18).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -66,7 +87,13 @@ internal object Board {
         row(place("home","Дом"),place("office","Работа"))
         val last = prefs.getString("trips","").orEmpty().lineSequence().first().split('|').mapNotNull { stations[it]?.name }
         row(cell(if (last.size>=2) "Недавние   ·   "+last.take(2).joinToString(" → ")+if (last.size==3) "\nЧерез "+last.last() else "" else "Недавние маршруты","recent",14))
-        row(cell("Тройка","wallet"),cell("Wi-Fi","wifi"),cell("Помощь","help"))
+        row(cell("Тройка","wallet"),cell("Избранное","stars"),cell("Помощь","help"))
+        val signal = TravelWidget.wifi(c)
+        if (signal.contains("Мбит") || signal.contains("dBm")) row(cell(signal,"wifi",14))
+        val checked=MapSync.source(c).getLong("checked",0)
+        val date=if(checked==0L) "Проверить данные" else "Проверка · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(checked))
+        row(cell(date,"updates",14))
+        if(prefs.getBoolean("starAlert",false)) Updates.schedule(c)
         if (closed.isNotEmpty()) row(cell("Закрытые станции · "+closed.size,"updates"))
         val manager = c.getSystemService(ShortcutManager::class.java) ?: return
         val free = manager.maxShortcutCountPerActivity-manager.manifestShortcuts.size

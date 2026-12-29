@@ -32,6 +32,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import androidx.preference.PreferenceManager;
+import pw.thedrhax.mosmetro.activities.fragments.RadioStats;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ClickableSpan;
@@ -803,8 +804,20 @@ public class ConnectionService extends Service {
         );
 
         // Wait while internet connection is available
+        long sampleStart = android.os.SystemClock.elapsedRealtime();
+        long baseline = RadioStats.baseline(this);
         while (waitForCheck()) {
-            if (!sameWifi() || !isConnected(gen_204)) break;
+            if (!sameWifi()) break;
+            long before = android.os.SystemClock.elapsedRealtime();
+            boolean online = isConnected(gen_204);
+            long after = android.os.SystemClock.elapsedRealtime();
+            RadioStats.record(this, after - sampleStart, baseline, after - before, online);
+            if (!online) {
+                if (!running.sleep(1500) || !sameWifi()) break;
+                if (!isConnected(gen_204)) break;
+            }
+            sampleStart = after;
+            baseline = RadioStats.baseline(this);
         }
         phase = running.get() ? ConnectionPhase.CONNECTING : ConnectionPhase.IDLE;
 

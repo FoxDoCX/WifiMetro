@@ -27,6 +27,10 @@ public class StatusWidget extends AppWidgetProvider {
 
     public static void updateAll(Context context) {
         AppWidgetManager wm = AppWidgetManager.getInstance(context);
+        int[] radioIds = wm.getAppWidgetIds(new ComponentName(context, pw.thedrhax.mosmetro.activities.fragments.WifiWidget.class));
+        if (radioIds.length > 0) {
+            new pw.thedrhax.mosmetro.activities.fragments.WifiWidget().onUpdate(context, wm, radioIds);
+        }
         ComponentName cn = new ComponentName(context, StatusWidget.class);
         int[] ids = wm.getAppWidgetIds(cn);
         if (ids.length == 0) return;

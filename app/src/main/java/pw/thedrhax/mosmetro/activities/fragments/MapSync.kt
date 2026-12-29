@@ -116,6 +116,7 @@ class MapSync(c: Context, params: WorkerParameters): Worker(c,params) {
     override fun doWork(): Result {
         val c = applicationContext
         val url = source(c).getString("url","").orEmpty()
+        Updates.alert(c)
         if (url.isNotEmpty()) check(c,url) { isStopped }
         return Result.success()
     }

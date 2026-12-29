@@ -15,6 +15,8 @@ internal class TripClock(val times: List<Int>, private val now: () -> Long) {
     val paused get() = held != null
     val elapsed get() = (((held ?: now())-base)/1000).toInt().coerceIn(0,times.last())
     val index get() = times.indexOfLast { it <= elapsed }.coerceAtLeast(0)
+    fun warningSeconds(target: Int, advance: Int): Int =
+        (times[(target-advance).coerceAtLeast(0)]-elapsed).coerceAtLeast(1)
     fun jump(index: Int) { base = (held ?: now())-times[index.coerceIn(times.indices)]*1000L }
     fun toggle() {
         val t = now()
@@ -97,10 +99,11 @@ class Journey : BroadcastReceiver() {
                 return
             }
             progress(c,route,clock)
+            val advance = if (c.getSharedPreferences("metro",0).getBoolean("early",false)) 2 else 1
             val targets = (route.changes.map { it-1 } + route.path.lastIndex).distinct().filter { it > clock.index }
             prefs.edit().putInt("count",targets.size).apply()
             targets.forEachIndexed { i,k ->
-                val seconds = (route.times[k-1]-clock.elapsed).coerceAtLeast(1)
+                val seconds = clock.warningSeconds(k,advance)
                 val due = SystemClock.elapsedRealtime()+seconds*1000L
                 val title = if (k == route.path.lastIndex) "Скоро выход" else "Скоро пересадка"
                 val intent = Intent(c,Journey::class.java).putExtra("token",token).putExtra("due",due)
