@@ -86,12 +86,14 @@ def update_rates(files,price):
     if "city" not in price or "suburb" not in price:
         require(all(rate[z] in price["amounts"] for z in ("city","suburb")),"unknown prices")
         return
+    if "official" in price:
+        require(price["official"]==[price["city"],price["suburb"]],"fare disagreement")
     if (price["city"],price["suburb"])==(rate["city"],rate["suburb"]): return
     import datetime as dt
     start=dt.date.fromisoformat(price["effective"]) if price.get("effective") else None
     require(start and start>dt.date.fromisoformat(rate["start"]),"fare date missing or outdated")
     require(price.get("official")==[price["city"],price["suburb"]],"fare disagreement")
-    require(price.get("confirmed_by")=="https://mosmetro.ru/mobile-app-screens/tariffs","unconfirmed fare change")
+    require(price.get("confirmed_by") in ("https://mosmetro.ru/mobile-app-screens/tariffs","https://old.mosgortrans.ru/passenger/fares/"),"unconfirmed fare change")
     require(all(type(price[z]) is int and .65<=price[z]/rate[z]<=1.5 for z in ("city","suburb")),"fare jump")
     require(len(rates)<100,"tariff limit")
     rates.append(dict(rate,start=start.isoformat(),city=price["city"],suburb=price["suburb"]))
@@ -120,13 +122,17 @@ def update_closures(files,news,stops):
 def update_times(files,report):
     rows=json.loads(files["schedule.json"])
     changes=0
+    sources={key.split("\t")[1]+"/"+key.split("\t")[2] for key in
+             (ASSETS/"metro.tsv").read_text(encoding="utf8").splitlines() if key.count("\t")==6}
     for i,line in enumerate(rows):
         src,dst,*old,ref=line.split("\t")
-        if not ref.isdigit(): continue
+        if not ref.isdigit() and "by_track" not in report: continue
         candidates=report.get(ref,{}).get("times",[])
         groups=[candidates[k:k+4] for k in range(0,len(candidates),4)]
         for url,tracks in report.get("by_track",{}).items():
-            if report.get("station_names",{}).get(url)!=src.split("/",1)[1]: continue
+            name=src.split("/",1)[1]
+            if report.get("station_names",{}).get(url)!=name: continue
+            if sum(1 for key in sources if key.split("/",1)[1]==name)!=1: continue
             for track in {r["track"] for r in tracks}:
                 times=[r for r in tracks if r["track"]==track]
                 if len(times)!=2 or {r["days"].replace("ё","е") for r in times}!={"четным","нечетным"}: continue

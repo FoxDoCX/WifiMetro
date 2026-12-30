@@ -19,7 +19,7 @@ def main():
                 failed=len(json.loads(z.read("errors.json")))
             result=s.get("result",{})
             state="🟢 Получены" if s["status"]=="live" else "🔴 Сбой" if s.get("alert") else "🟡 Резерв"
-            if isinstance(result,dict) and (result.get("unresolved") or result.get("failed") or result.get("unconfirmed")):
+            if isinstance(result,dict) and (result.get("unresolved") or result.get("failed") or result.get("unconfirmed") or result.get("manual")):
                 state="🟠 Нужна проверка"
             when=dt.datetime.fromtimestamp(s["success"],dt.timezone(dt.timedelta(hours=3))).strftime("%d.%m %H:%M") if s.get("success") else "—"
             print(f"|{topic}|{state}|{when}|{str(result)[:260]} · ошибок запросов {failed}|",file=out)

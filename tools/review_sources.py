@@ -42,33 +42,76 @@ VG = "https://vgorode.moscow/sitemap-metro.xml"
 TG = "https://t.me/s/DtRoad?q="+urllib.parse.quote("метро")
 PRICE = "https://troikarta.ru/tarify/"
 
+# Independent position references, cross-checked against OSM station nodes
+# 1994609835, 1994609794 and 6605207003. Never count the same source twice.
+REFERENCES = {
+    ("МЦД-3","Фабричная"):(55+34/60+22/3600,38+12/60+24/3600,"https://ru.wikipedia.org/wiki/Фабричная_(платформа)"),
+    ("МЦД-3","Раменское"):(55.5655,38.2263,"https://ramenskoe.esbd.ru/zdvokzal"),
+    ("МЦД-4","Чухлинка"):(55+44/60+2/3600,37+45/60+56/3600,"https://ru.wikipedia.org/wiki/Чухлинка_(платформа,_Горьковское_направление_МЖД)")
+}
+
+def coordinates(rows):
+    invalid=unresolved=0
+    for row in rows:
+        lat,lon=row.get("lat"),row.get("lon")
+        if all(type(x) in (int,float) for x in (lat,lon)) and 54<lat<57 and 35<lon<40: continue
+        invalid+=1
+        ref=REFERENCES.get((row["line"],row["station"]))
+        if ref:
+            row["lat"],row["lon"],row["reference"]=ref
+        else:
+            row["lat"]=row["lon"]=None
+            unresolved+=1
+    return dict(stations=len(rows),invalid_coordinates=invalid,recovered=invalid-unresolved,unresolved=unresolved)
+
 def closure_events(text):
-    # Only whole-station closures with both explicit dates. No inferred scope from keywords.
-    date=r"(\d{2}\.\d{2}\.\d{4})"
-    pattern=r'(?:^|[.!?]\s+)Станция (?:метро )?«([^»]{1,70})» (?:будет закрыта|закрыта) с '+date+r' (до|по) '+date+r'(?=[.!?]|$)'
-    from datetime import datetime,timedelta
+    import datetime as dt
+    months="января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+    date=r"(\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2} (?:"+"|".join(months)+r") \d{4}(?: года)?)"
+    def parse(value):
+        if "." in value: return dt.datetime.strptime(value,"%d.%m.%Y").date()
+        d,m,y,*_=value.lower().split()
+        return dt.date(int(y),months.index(m)+1,int(d))
+    station=r'станция (?:метро )?[«"]([^»"]{1,70})[»"]'
+    period=r"с "+date+r" (до|по) "+date
+    action=r"(?:будет закрыта|закрыта|не будет работать)"
     events=[]
-    for name,start,kind,end in re.findall(pattern,text,re.I):
+    for sentence in re.split(r"(?<=[.!?])\s+",text):
+        line=sentence.strip(" .!?")
+        match=re.fullmatch(station+" "+action+" "+period,line,re.I)
+        if match:
+            name,start,kind,end=match.groups()
+        else:
+            match=re.fullmatch(period+" "+station+" "+action,line,re.I)
+            if not match: continue
+            start,kind,end,name=match.groups()
         try:
-            last=datetime.strptime(end,"%d.%m.%Y")+timedelta(days=int(kind.lower()=="по"))
-            datetime.strptime(start,"%d.%m.%Y")
-        except ValueError: continue
-        events.append(dict(name=name,start=start,end=last.strftime("%d.%m.%Y")))
+            first=parse(start)
+            last=parse(end)+dt.timedelta(days=int(kind.lower()=="по"))
+        except (OverflowError,ValueError): continue
+        if 0<(last-first).days<=60:
+            events.append(dict(name=name,start=first.strftime("%d.%m.%Y"),end=last.strftime("%d.%m.%Y")))
     return events
 
+def closure_candidate(text):
+    return bool(re.search(r"(?:станци[яиюй]|участ(?:ок|ка|ке)|движени[ея] поездов|вестибюл|выход №).{0,75}(?:закрыт|не работа|не будет работа|ограничено|приостановлено)|(?:закроют|закрыт[аы]?|нет движения|не будет движения|приостановлено движение).{0,50}(?:станци|участ|поезд|лини)",text,re.I))
+
+OFFICIAL="https://mosmetro.ru/mobile-app-screens/tariffs"
+BUS="https://old.mosgortrans.ru/passenger/fares/"
 def fare_evidence(text):
     from datetime import datetime
     date=re.search(r'С (\d\d\.\d\d\.\d{4}) стоимость разовой поездки по «Кошельку» в Москве составляет (\d+) ₽',text)
-    if not date: return {}
-    effective=datetime.strptime(date[1],"%d.%m.%Y").date().isoformat()
-    official="https://mosmetro.ru/mobile-app-screens/tariffs"
-    try:
-        page=plain(get(official))
-    except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
-        return {"effective":effective}
-    pair=re.search(r'1 поездка (\d+) ₽ 1 поездка Пригород (\d+) ₽',page)
-    if not pair: return {"effective":effective}
-    return dict(effective=effective,confirmed_by=official,official=[int(pair[1]),int(pair[2])])
+    result={}
+    if date: result["effective"]=datetime.strptime(date[1],"%d.%m.%Y").date().isoformat()
+    for url,pattern in [(BUS,r'Кошел[её]к.{0,50}Центральная.{0,20}Пригород.{0,75}1 поездка \+ (\d+) ₽ (\d+) ₽'),
+                        (OFFICIAL,r'1 поездка (\d+) ₽ 1 поездка Пригород (\d+) ₽')]:
+        try: pair=re.search(pattern,plain(get(url)),re.I)
+        except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
+            continue
+        if pair:
+            result.update(confirmed_by=url,official=[int(pair[1]),int(pair[2])])
+            break
+    return result
 
 def station_pages(links):
     # Two in flight at most. Respect the provider's rate limits.
@@ -92,13 +135,10 @@ def reserve(topic,folder,url):
         if city.get("name")!="Москва": raise ValueError("wrong city")
         rows = [{"line":line["name"],"station":s["name"],"lat":s["lat"],"lon":s["lng"]}
                 for line in city["lines"] for s in line["stations"]]
-        invalid = [r for r in rows if not (54<r["lat"]<57 and 35<r["lon"]<40)]
-        for r in invalid:
-            r["lat"]=r["lon"]=None
-        if len(rows)-len(invalid)<200:
+        result=coordinates(rows)
+        if len(rows)-result["invalid_coordinates"]<200:
             raise ValueError("incomplete Moscow feed")
         data = {"stations":rows}
-        result = {"stations":len(rows),"invalid_coordinates":len(invalid)}
     elif url==TG:
         posts = []
         for num,block in re.findall(r'data-post="DtRoad/(\d+)"(.*?)(?=data-post="DtRoad/|\Z)',html,re.S):
@@ -108,10 +148,10 @@ def reserve(topic,folder,url):
             text = plain(message[1])
             if re.search("метро|лини[ия]|станци",text,re.I):
                 posts.append({"events":closure_events(text),"date":date[1],"url":"https://t.me/DtRoad/"+num,
-                              "candidate":bool(re.search("закры|огранич|приостанов|не будет движения|перекры|открыли",text,re.I))})
+                              "candidate":closure_candidate(text) or bool(closure_events(text))})
         if not posts: raise ValueError("no transport announcements")
         data = {"news":posts}
-        result = {"posts":len(posts),"candidates":sum(p["candidate"] for p in posts),"latest":max(p["date"] for p in posts)}
+        result = {"posts":len(posts),"manual":[p["url"].split("/")[-1] for p in posts if p["candidate"] and not p["events"]],"events":sum(len(p["events"]) for p in posts),"candidates":sum(p["candidate"] for p in posts),"latest":max(p["date"] for p in posts)}
     elif url==PRICE:
         text = plain(html)
         city = re.search(r'по «Кошельку» в Москве составляет (\d+) ₽',text)
@@ -119,6 +159,8 @@ def reserve(topic,folder,url):
         if not city or not suburb: raise ValueError("wallet zones missing")
         result = {"city":int(city[1]),"suburb":int(suburb[1])}
         data = dict(result,**fare_evidence(text),stored=json.loads((ASSETS/"tariffs.json").read_text(encoding="utf8"))[-1])
+        result.update(unconfirmed=data.get("official")!=[data["city"],data["suburb"]],
+                      confirmed_by=data.get("confirmed_by"),official=data.get("official"))
     else:
         links = sorted(set(re.findall(r'<loc>(https://vgorode\.moscow/transport/metro/[a-z0-9-]+)</loc>',html)))
         if len(links)<200: raise ValueError("incomplete directory")
@@ -202,7 +244,7 @@ def check(topic,folder,url):
         known = {r.split("\t")[-1] for r in (ASSETS/"times.tsv").read_text(encoding="utf8").splitlines()}
         result["without_times"] = [url for url in result["links"] if url.split("/")[-1] not in known]
     save(folder,topic,result)
-    return result["sha256"]
+    return {"unconfirmed":True,"reason":"Only a directory or a list of amounts was available"}
 
 GROUPS = {"daily":["fares","stations"],"weekly":["schedule","exits"],"monthly":["city"],"closures":["closures"]}
 TOPICS = sum(GROUPS.values(),[])

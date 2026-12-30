@@ -12,6 +12,18 @@ concurrency:
   group: travel-candidate
   cancel-in-progress: false
 jobs:
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 tests/automatic_data.py && python3 tests/sources343.py
+      - name: Dry run with branch reports only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/rehearse.py
   candidate:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest

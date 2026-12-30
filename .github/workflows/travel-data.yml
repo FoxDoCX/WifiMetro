@@ -18,6 +18,14 @@ permissions:
   contents: read
   actions: read
 jobs:
+  delivery:
+    if: github.event.schedule == '32 2 * * *' || inputs.group == 'daily' || inputs.group == 'all'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_delivery.py
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -27,6 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/review_sources.py test && env -u GITHUB_STEP_SUMMARY python3 tests/review_test.py
+      - run: python3 tests/automatic_data.py && python3 tests/sources343.py
       - id: select
         env:
           GROUP: ${{ inputs.group || github.event.schedule }}
