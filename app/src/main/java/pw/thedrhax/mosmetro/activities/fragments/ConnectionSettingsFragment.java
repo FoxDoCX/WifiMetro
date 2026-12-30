@@ -43,6 +43,8 @@ public class ConnectionSettingsFragment extends NestedFragment {
                     city.equals("spb") ? "Петербург" : "Общий профиль")
                     .append(" · ").append(prefs.getBoolean(key,false) ? "WebView" : "V2");
         }
+        String last = prefs.getString("profiles_auto_result","");
+        if (!last.isEmpty()) info.append("\n").append(last);
         if (update.isEnabled()) update.setSummary(info);
     }
 
@@ -62,6 +64,10 @@ public class ConnectionSettingsFragment extends NestedFragment {
         choices("wifi_operator", new String[]{"Определять автоматически","Только MT_FREE","Любая сеть · вручную"},
                 "auto","mt","manual");
         choices("wifi_method", new String[]{"Авто · последний удачный способ","V2","WebView"},"auto","v2","web");
+        findPreference("wifi_auto_profiles").setOnPreferenceChangeListener((item,value) -> {
+            ProfileSync.schedule(requireContext(),Boolean.TRUE.equals(value));
+            return true;
+        });
         Preference update = findPreference("wifi_profiles");
         update.setOnPreferenceClickListener(p -> {
             android.content.Context app = requireContext().getApplicationContext();

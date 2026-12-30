@@ -1,6 +1,8 @@
 package local.wm.probe;
 
 import android.app.Instrumentation;
+import pw.thedrhax.mosmetro.activities.fragments.RailBoard;
+import pw.thedrhax.mosmetro.activities.fragments.SourceDates;
 import pw.thedrhax.mosmetro.activities.fragments.WifiProfiles;
 import pw.thedrhax.mosmetro.activities.fragments.PortalStore;
 import pw.thedrhax.mosmetro.httpclient.*;
@@ -207,6 +209,23 @@ public class PortalProbe extends Instrumentation {
             reply = "204 No Content"+tail;
             check(Provider.find(c,run).start()==Provider.RESULT.ALREADY_CONNECTED,"204");
             profiles(c,run,tail);
+            String sample="<h1>Раменское</h1><section data-snapshot=\"2026-12-30\">"
+                    + "<details data-station-event=\"departures\"><table><tr><td>05:04</td>"
+                    + "<td>1501</td><td><a href=\"/x\">Ипподром</a></td></tr></table>";
+            RailBoard board=RailBoard.INSTANCE;
+            check(board.parse(sample,"Раменское","2026-12-30").contains("05:04 → Ипподром"),"rail");
+            for (String[] pair:new String[][]{{"Сокол","2026-12-30"},{"Раменское","2026-12-31"}}) {
+                try { board.parse(sample,pair[0],pair[1]); throw new AssertionError("unexpected train"); }
+                catch (IllegalArgumentException expected) { checks++; }
+            }
+            for (String topic:new String[]{"stations","schedule","exits","city","closures","fares"})
+                check(SourceDates.INSTANCE.describe(c,topic).matches(".*[0-9]{2}[.][0-9]{2}[.][0-9]{2} [0-9]{2}:[0-9]{2}"),topic);
+            try (InputStream stream=c.getAssets().open("rail.json");
+                    Scanner scan = new Scanner(stream,"UTF-8").useDelimiter("\\A")) {
+                org.json.JSONObject rows=new org.json.JSONObject(scan.next());
+                check(rows.getJSONObject("D3/Раменское").getString("rail").equals("ramenskoe"),"D3");
+                check(rows.getJSONObject("14/Панфиловская").getJSONArray("tracks").length()>0,"MCC");
+            }
             check(!new Gen204(c,run).confirm(null),"no Wi-Fi confirmation");
             if (network!=null) {
                 System.arraycopy(original,0,Gen204.URL_RELIABLE,0,original.length);

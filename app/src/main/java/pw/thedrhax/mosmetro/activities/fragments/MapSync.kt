@@ -12,6 +12,7 @@ import pw.thedrhax.mosmetro.R
 class MapSync(c: Context, params: WorkerParameters): Worker(c,params) {
     companion object {
         private const val JOB = "metro.map.daily"
+        const val BUNDLED_REVISION = 7
         const val DEFAULT = "https://raw.githubusercontent.com/FoxDoCX/WifiMetro/main/updates/manifest.json"
         private val running = java.util.concurrent.atomic.AtomicBoolean()
         fun source(c: Context) = c.getSharedPreferences(JOB,0)
@@ -48,10 +49,10 @@ class MapSync(c: Context, params: WorkerParameters): Worker(c,params) {
 
         internal fun local(c: Context): String {
             val active = MapPack.current(c)
-            if ((active.feed?.revision ?: 0) >= 5) return "Установлен пакет №"+active.feed?.revision
+            if ((active.feed?.revision ?: 0) >= BUNDLED_REVISION) return "Установлен пакет №"+active.feed?.revision
             return try {
                 val bytes = c.assets.open("offline.wdata").use { it.readBytes() }
-                if (MapPack.install(c,bytes,true)) "Установлен пакет №5 из приложения"
+                if (MapPack.install(c,bytes,true)) "Установлен пакет №$BUNDLED_REVISION из приложения"
                 else "Пакет уже установлен"
             } catch (_: Exception) { "Пакет не применён. Текущие данные сохранены" }
         }
@@ -89,6 +90,10 @@ class MapSync(c: Context, params: WorkerParameters): Worker(c,params) {
                 val uri = URI(url)
                 val bytes = if (url.endsWith(".wmap")) fetch(uri,4000000)
                     else prepare(c,old) { name,limit -> fetch(uri.resolve(name),limit) }
+                if (url==DEFAULT && !stop()) {
+                    // Missing status metadata must not prevent a verified map update.
+                    try { SourceDates.refresh(c,::fetch) } catch (_: Exception) { }
+                }
                 synchronized(Companion) {
                     if (stop() || prefs.getLong("generation",0)!=generation || old!==MapPack.current(c))
                         return "Проверка отменена"

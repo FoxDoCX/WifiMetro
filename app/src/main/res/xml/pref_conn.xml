@@ -16,6 +16,9 @@
     <Preference android:key="wifi_report" android:title="Диагностика Wi-Fi"
         android:summary="Последняя попытка и обезличенный отчёт" android:widgetLayout="@layout/wifi_chevron" />
     <PreferenceCategory android:title="Обновления профилей" />
+    <SwitchPreferenceCompat android:key="wifi_auto_profiles" app:iconSpaceReserved="false"
+        android:title="Автопроверка профилей" android:defaultValue="false"
+        android:summary="Раз в сутки по Wi-Fi. Только подписанные пакеты." />
     <Preference android:key="wifi_profiles" android:title="Проверить обновления" />
     <Preference android:key="wifi_import" android:title="Установить из файла"
         android:summary="Подписанный пакет .wifi" android:widgetLayout="@layout/wifi_chevron" />

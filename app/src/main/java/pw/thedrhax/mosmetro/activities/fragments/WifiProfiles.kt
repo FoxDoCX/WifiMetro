@@ -64,17 +64,20 @@ object WifiProfiles {
     }
 
     @Throws(java.io.IOException::class)
-    fun update(c: Context): String {
+    fun update(c: Context): String = updateOn(c,null) { true }
+
+    fun updateOn(c: Context, network: android.net.Network?, allowed: () -> Boolean): String {
         val url = java.net.URL(MapSync.DEFAULT.substringBeforeLast("/") + "/portals.wifi")
-        val conn = url.openConnection() as HttpsURLConnection
+        val conn = (network?.openConnection(url) ?: url.openConnection()) as HttpsURLConnection
         try {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 8000
             conn.readTimeout = 10000
-            if (conn.responseCode==404) return "РџР°РєРµС‚ РµС‰С‘ РЅРµ РѕРїСѓР±Р»РёРєРѕРІР°РЅ"
+            if (conn.responseCode==404) return "Пакет ещё не опубликован"
             check(conn.responseCode==200)
             val bytes = conn.inputStream.use { MapDownload.read(it,LIMIT) }
-            return if (install(c,bytes)) "РџСЂРѕС„РёР»Рё РѕР±РЅРѕРІР»РµРЅС‹" else "РЈСЃС‚Р°РЅРѕРІР»РµРЅР° РїРѕСЃР»РµРґРЅСЏСЏ РІРµСЂСЃРёСЏ"
+            check(allowed())
+            return if (install(c,bytes)) "Профили обновлены" else "Установлена последняя версия"
         } finally { conn.disconnect() }
     }
 }

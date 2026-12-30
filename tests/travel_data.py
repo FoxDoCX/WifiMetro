@@ -37,8 +37,8 @@ apks=list((root/'app/build/outputs/apk/debug').glob('*.apk'))
 assert len(apks)==5
 for apk in apks:
  with zipfile.ZipFile(apk) as z:
-  if len(sys.argv)==1 and spec['revision']==5:
+  if len(sys.argv)==1 and spec['revision'] in (5,7):
    assert z.read('assets/offline.wdata')==bundle==(app/'offline.wdata').read_bytes()
-  for name in ['map.pub','tariffs.json','closures.json','times.tsv','guide.tsv','metro.tsv','city.bin']:
+  for name in ['rail.json','source_dates.json','map.pub','tariffs.json','closures.json','times.tsv','guide.tsv','metro.tsv','city.bin']:
    assert z.read('assets/'+name)==(app/name).read_bytes()
 print("5 components + package + 5 APK asset checks OK")

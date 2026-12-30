@@ -483,7 +483,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             sheet("Установленные пакеты",list)
         })
         val current = data.rate()
-        val labels = listOf("Карта","Тарифы","Расписание","Пересадки","Закрытия")
+        val labels = listOf("Карта","Тарифы","Расписание","Выходы и пересадки","Закрытия")
+        val topics = listOf("stations","fares","schedule","exits","closures")
+        val checks = mutableListOf<TextView>()
+        body.addView(label("Проверки источников · московское время",13,p.muted))
         for ((i,file) in DataFeed.names.withIndex()) {
             val version = pack.feed?.parts?.get(file)?.version
             val value = version?.let { "v$it" } ?: when (i) {
@@ -493,7 +496,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             val caption = when (i) {
                 0 -> net.stops.size.toString()+" станций"
                 1 -> "${current.city} / ${current.suburb} ₽"
-                2 -> "${timetable.size} направлений"
+                2 -> "${timetable.size} направлений · справочник · ${rail.length()} станций"
                 4 -> "${data.active().size} сейчас"
                 else -> "вагоны и выходы"
             }
@@ -504,14 +507,20 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 addView(column().apply {
                     addView(label(labels[i],16,p.ink))
                     addView(label(caption,13,p.muted))
+                    val dateView = label(SourceDates.describe(context,topics[i]),12,p.muted)
+                    checks.add(dateView)
+                    addView(dateView)
                 },weight())
                 addView(label(value,13,p.accent))
             },-1,-2)
         }
+        val cityCheck=label("Подложка · "+SourceDates.describe(context,"city"),13,p.muted)
+        body.addView(cityCheck)
+        body.addView(label("Дата проверки источника может отличаться от даты установки пакета.",12,p.muted))
         data.active().forEach { body.addView(label(it.key+" · "+it.note,14,p.accent)) }
         data.upcoming()?.let { body.addView(label("С ${it.start} по Москве · ${it.city} / ${it.suburb} ₽",14,p.accent)) }
         val checked = prefs.getLong("checked",0)
-        val status = label(if (checked==0L) "Проверок пока не было" else
+        val status = label(if (checked==0L) "На устройстве обновления ещё не проверялись" else
             java.text.DateFormat.getDateTimeInstance(3,3).format(java.util.Date(checked))+" · "+prefs.getString("status",""),14,p.muted)
         status.setPadding(0,dp(12),0,dp(8))
         body.addView(status)
@@ -559,7 +568,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 }
             })
         }
-        if ((pack.feed?.revision ?: 0)<5) option("Установить пакет №5 из приложения") {
+        if ((pack.feed?.revision ?: 0)<MapSync.BUNDLED_REVISION) option("Установить пакет №${MapSync.BUNDLED_REVISION} из приложения") {
             val app = context.applicationContext
             status.text = "Проверка подписи…"
             Thread {
@@ -579,7 +588,12 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                     val text = MapSync.check(app,addr) { false }
                     post {
                         if (stale()) { Toast.makeText(app,text,Toast.LENGTH_LONG).show(); activity()?.recreate() }
-                        else if (status.isAttachedToWindow) { status.text = text; Toast.makeText(context,text,Toast.LENGTH_LONG).show() }
+                        else if (status.isAttachedToWindow) {
+                            checks.forEachIndexed { i,v -> v.text=SourceDates.describe(context,topics[i]) }
+                            cityCheck.text="Подложка · "+SourceDates.describe(context,"city")
+                            status.text = text
+                            Toast.makeText(context,text,Toast.LENGTH_LONG).show()
+                        }
                     }
                 }.start()
             }
@@ -1122,6 +1136,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }
     }
 
+    private val rail by lazy {
+        context.assets.open("rail.json").bufferedReader().use { org.json.JSONObject(it.readText()) }
+    }
+
     private val timetable by lazy {
         pack.open(context,"times.tsv").bufferedReader().useLines { lines ->
             lines.mapNotNull { row ->
@@ -1201,6 +1219,50 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         if (departures.isNotEmpty()) {
             section(tr("Первый и последний поезд · мск","First and last train · MSK"),departures.joinToString("\n"))
             body.addView(label(tr("Мосметро и vMetro · возможны изменения","Metro directory · times may change"),12,p.muted))
+        }
+        val extra = rail.optJSONObject(s.key)
+        if (departures.size < links.count { !it.transfer }) {
+            extra?.optJSONArray("tracks")?.let { tracks ->
+                section("По путям · первый и последний поезд",
+                    (0 until tracks.length()).joinToString("\n") { tracks.getString(it) })
+                body.addView(label("Справочно · vgorode.moscow · чётные и нечётные даты",12,p.muted))
+            }
+        }
+        val slug=extra?.optString("rail").orEmpty()
+        if (slug.isNotEmpty()) {
+            val app=context.applicationContext
+            val cache=app.getSharedPreferences("rail.board",0)
+            fun display(text:String) {
+                val board=column()
+                board.addView(label(text,15))
+                board.addView(label("билет.сайт · уточняйте изменения у перевозчика",13,p.muted))
+                sheet(s.name+" · отправления",board)
+            }
+            if (cache.getString(slug,"")?.startsWith(RailBoard.today()+" ·")==true)
+                body.addView(button("Рейсы на сегодня · сохранено",15) {
+                    val saved=cache.getString(slug,"").orEmpty()
+                    if (saved.startsWith(RailBoard.today()+" ·")) display(saved)
+                })
+            val request=button("Загрузить отправления на сегодня",15) {}
+            request.setOnClickListener {
+                val day=RailBoard.today()
+                request.isEnabled=false
+                request.text="Проверяем расписание…"
+                Thread {
+                    val text=runCatching { RailBoard.load(slug,s.name,day) }.getOrNull()
+                    if (text!=null && RailBoard.today()==day) cache.edit().putString(slug,text).apply()
+                    request.post {
+                        if (request.isAttachedToWindow) {
+                            request.isEnabled=true
+                            request.text="Загрузить отправления на сегодня"
+                            if (text==null || RailBoard.today()!=day) request.text="Нет свежих данных · повторить"
+                            else display(text)
+                        }
+                    }
+                }.start()
+            }
+            body.addView(request)
+            body.addView(label("билет.сайт · по запросу через интернет, сохраняется до конца дня",12,p.muted))
         }
         section(tr("Ориентиры","Landmarks"),net.landmark(s))
         section(tr("Выходы","Exits"),map.city.exits[s.id])
