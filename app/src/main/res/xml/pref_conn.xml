@@ -1,6 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto" xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <PreferenceCategory android:title="Профиль сети" />
+    <ListPreference android:key="wifi_city" android:title="Город" android:defaultValue="auto" android:widgetLayout="@layout/wifi_chevron" />
+    <ListPreference android:key="wifi_operator" android:title="Оператор" android:defaultValue="auto" android:widgetLayout="@layout/wifi_chevron" />
+    <ListPreference android:key="wifi_method" android:title="Способ входа в MT_FREE" android:defaultValue="auto" android:widgetLayout="@layout/wifi_chevron" />
+    <PreferenceCategory android:title="Если связь прервалась" />
+    <SwitchPreferenceCompat app:iconSpaceReserved="false" app:singleLineTitle="false" android:key="wifi_smart" android:title="Повторный вход"
+        android:summary="При смене сети или потере интернета" android:defaultValue="true" />
+    <SwitchPreferenceCompat app:iconSpaceReserved="false" app:singleLineTitle="false" android:key="wifi_reserve" android:title="Запасной способ входа"
+        android:summary="В режиме «Авто», если разрешён WebView" android:defaultValue="true" />
+    <PreferenceCategory android:title="Помощь с подключением" />
+    <Preference android:key="wifi_manual" android:title="Войти через Android"
+        android:summary="Выберите Wi-Fi и откройте уведомление о входе" android:widgetLayout="@layout/wifi_chevron" />
+    <Preference android:key="wifi_report" android:title="Диагностика Wi-Fi"
+        android:summary="Последняя попытка и обезличенный отчёт" android:widgetLayout="@layout/wifi_chevron" />
+    <PreferenceCategory android:title="Обновления профилей" />
+    <Preference android:key="wifi_profiles" android:title="Проверить обновления" />
+    <Preference android:key="wifi_import" android:title="Установить из файла"
+        android:summary="Подписанный пакет .wifi" android:widgetLayout="@layout/wifi_chevron" />
     <PreferenceCategory android:title="@string/algorithms" />
 
     <CheckBoxPreference

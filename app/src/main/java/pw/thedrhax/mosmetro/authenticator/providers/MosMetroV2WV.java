@@ -78,6 +78,7 @@ public class MosMetroV2WV extends WebViewProvider {
 
     public MosMetroV2WV(Context context, HttpResponse res) {
         super(context);
+        final MetroPortal table = MetroPortal.active();
 
         /**
          * Checking Internet connection for a first time
@@ -91,17 +92,27 @@ public class MosMetroV2WV extends WebViewProvider {
                     redirect = response.parseAnyRedirect();
                 } catch (ParseException ex) {
                     Logger.log(Logger.LEVEL.DEBUG, ex);
-                    Logger.log(Logger.LEVEL.DEBUG, "Redirect not found in response, using default");
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
                 }
 
+                if (redirect == null || !table.page.matcher(redirect).matches()) {
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
+                }
                 Uri uri = Uri.parse(redirect);
-                String path = uri.getPath();
+                String path = table.canonical(uri.getPath());
+                if (!profile().isEmpty() && !profile().equals(MetroPortal.group(path))) {
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
+                }
+                pw.thedrhax.mosmetro.services.ConnectionTrace.portal(path.startsWith("/spb"));
 
                 if (path.startsWith("/auth")) {
                     vars.put("branch", "default");
                 } else if (path.startsWith("/spb")) {
                     vars.put("branch", "spb");
-                } else if (path.isEmpty() || path.equals("/") || path.startsWith("/new")) {
+                } else if (path.isEmpty() || path.equals("/") || path.startsWith("/new") || path.startsWith("/metro")) {
                     String dn = uri.getQueryParameter("dn");
                     boolean ruckus = dn != null && dn.contains("ruckus");
 
@@ -152,7 +163,7 @@ public class MosMetroV2WV extends WebViewProvider {
             }
         });
 
-        final Pattern auth_page = Pattern.compile("https?://auth\\.wi-fi\\.ru/(auth|spb|new)?/?(\\?.*)?");
+        final Pattern auth_page = table.page;
 
         /**
          * Async: https://auth.wi-fi.ru/auth
@@ -278,7 +289,7 @@ public class MosMetroV2WV extends WebViewProvider {
                     @Override
                     public void onClick(@NonNull View widget) {
                         Logger.log(Logger.LEVEL.DEBUG, "Disabling MosMetroV2WV and restarting");
-                        settings.edit().putBoolean("pref_mosmetro_v2_wv", false).apply();
+                        settings.edit().putBoolean("pref_mosmetro_v2_wv", false).putString("wifi_method","auto").apply();
                         vars.put("result", RESULT.RESTART);
                         running.set(false);
                         Toast.makeText(context, R.string.done, Toast.LENGTH_SHORT).show();
@@ -320,6 +331,6 @@ public class MosMetroV2WV extends WebViewProvider {
             return false;
         }
 
-        return redirect.matches("^https?://auth\\.wi-fi\\.ru/(auth|new|spb/)?(\\?.*)?$");
+        return MetroPortal.accepts(redirect);
     }
 }

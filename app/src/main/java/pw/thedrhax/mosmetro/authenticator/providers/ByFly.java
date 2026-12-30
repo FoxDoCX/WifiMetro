@@ -158,7 +158,7 @@ public class ByFly extends Provider {
      */
     public static boolean match(HttpResponse response) {
         try {
-            return response.get300Redirect().contains("ciscowifi.beltelecom.by");
+            return MetroPortal.host(response.get300Redirect(), "ciscowifi.beltelecom.by");
         } catch (ParseException ex) {
             return false;
         }

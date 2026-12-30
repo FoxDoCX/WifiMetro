@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.wm.probe"><uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/><application android:label="Local test"/><instrumentation android:name=".PortalProbe" android:targetPackage="pw.thedrhax.mosmetro"/></manifest>

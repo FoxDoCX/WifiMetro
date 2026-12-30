@@ -36,7 +36,7 @@ class NetworkCard(context: Context, attrs: AttributeSet) : LinearLayout(context,
         }
         findViewById<android.widget.Button>(R.id.metro_report).setOnClickListener {
             render()
-            val report = listOf("Android API " + android.os.Build.VERSION.SDK_INT,
+            val report = listOf(pw.thedrhax.mosmetro.services.ConnectionTrace.report(),
                 findViewById<TextView>(R.id.metro_state).text,
                 findViewById<TextView>(R.id.metro_mode).text,
                 findViewById<TextView>(R.id.metro_detail).text).joinToString("\n")
@@ -48,6 +48,7 @@ class NetworkCard(context: Context, attrs: AttributeSet) : LinearLayout(context,
         findViewById<TextView>(R.id.metro_expand).setOnClickListener {
             val detail = findViewById<TextView>(R.id.metro_detail)
             val open = detail.visibility != VISIBLE
+            if (open) render()
             detail.visibility = if (open) VISIBLE else GONE
             findViewById<TextView>(R.id.metro_report).visibility = detail.visibility
             (it as TextView).setText(if (open) R.string.m3_close else R.string.m3_diagnostics)

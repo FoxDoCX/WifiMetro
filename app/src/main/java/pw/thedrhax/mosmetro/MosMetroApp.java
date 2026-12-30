@@ -50,6 +50,7 @@ public class MosMetroApp extends MultiDexApplication {
     @Override
     public void onCreate() {
         super.onCreate();
+        pw.thedrhax.mosmetro.activities.fragments.WifiProfiles.load(this);
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         if (previous != null) {
             Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {

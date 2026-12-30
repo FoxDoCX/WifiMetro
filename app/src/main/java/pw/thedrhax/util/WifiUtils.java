@@ -204,13 +204,20 @@ public class WifiUtils {
         if (type == ConnectivityManager.TYPE_WIFI) {
             Network preferred = cm.getActiveNetwork();
             if (isPhysicalWifi(preferred)) return preferred;
+            // Android may keep mobile data as default until the Wi-Fi portal is cleared.
             Network candidate = null;
+            int best = 0;
             for (Network network : cm.getAllNetworks()) {
-                if (!isPhysicalWifi(network)) continue;
                 NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
-                    return network;
-                candidate = network;
+                if (caps == null) continue;
+                int rank = WifiChoice.rank(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+                if (rank > best) {
+                    candidate = network;
+                    best = rank;
+                }
             }
             return candidate;
         }

@@ -803,6 +803,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val status = TravelWidget.wifi(context)
         body.addView(label(status,19,p.accent))
         body.addView(label(RadioStats.report(context),14,p.muted))
+        val trace = pw.thedrhax.mosmetro.services.ConnectionTrace.report()
+        body.addView(label(tr("Последняя попытка в этом сеансе","Last attempt in this session"),15,p.accent))
+        body.addView(label(trace,14,p.ink))
+        body.addView(button(tr("Поделиться обезличенным отчётом","Share anonymous report"),15) {
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,trace)
+            activity()?.startActivity(android.content.Intent.createChooser(send,null))
+        })
+        body.addView(label(tr("Незнакомая сеть? Выберите её в настройках Android и откройте уведомление о входе в сеть. Регистрацию выполняет оператор.",
+            "Unknown network? Select it in Android settings and open the sign-in notification."),14,p.muted))
+        body.addView(button(tr("Открыть настройки Wi-Fi","Open Wi-Fi settings"),15) {
+            activity()?.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+        })
         val wifiPrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
         body.addView(CheckBox(context).apply {
             text = "Повторять вход при потере интернета · со следующего запуска службы"

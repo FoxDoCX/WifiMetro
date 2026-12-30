@@ -119,7 +119,11 @@ public class ConnectionService extends Service {
 
     private boolean sameWifi() {
         Network expected = sessionNetwork;
-        if (running.get() && expected != null && expected.equals(wifi.getNetwork(ConnectivityManager.TYPE_WIFI))) return true;
+        if (running.get() && expected != null) {
+            Network actual = wifi.getNetwork(ConnectivityManager.TYPE_WIFI);
+            if (expected.equals(actual)) return true;
+            ConnectionTrace.mark(actual == null ? "Wi-Fi lost" : "Wi-Fi changed");
+        }
         running.set(false);
         return false;
     }
@@ -128,8 +132,9 @@ public class ConnectionService extends Service {
         if (destroyed || pending_tasks == 0 || cancelled || sessionNetwork == null) return;
         Network current = wifi.getNetwork(ConnectivityManager.TYPE_WIFI);
         if (sessionNetwork.equals(current)) return;
+        ConnectionTrace.mark(current == null ? "Wi-Fi lost" : "Wi-Fi changed");
         running.set(false);
-        if (!from_shortcut && current != null && AutoConnect.isEnabled(this)) {
+        if (!from_shortcut && current != null && settings.getBoolean("wifi_smart",true) && AutoConnect.isEnabled(this)) {
             automaticRestart = true;
             pendingRestart = new Intent(this, ConnectionService.class);
         }
@@ -250,10 +255,11 @@ public class ConnectionService extends Service {
             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
                 if (!network.equals(sessionNetwork)) return;
                 boolean ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                if (ok == network.equals(validated)) return;
+                boolean captive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
+                if (ok == network.equals(validated) && !captive) return;
                 validated = ok ? network : null;
                 StatusWidget.updateAll(ConnectionService.this);
-                if (!ok && phase == ConnectionPhase.MONITORING && pref_internet_check) {
+                if (!ok && phase == ConnectionPhase.MONITORING && pref_internet_check && settings.getBoolean("wifi_smart",true)) {
                     synchronized (running) {
                         validationLost = true;
                         running.notifyAll();
@@ -290,6 +296,7 @@ public class ConnectionService extends Service {
     private void enqueue(final Intent intent) {
         sessionNetwork = wifi.getNetwork(ConnectivityManager.TYPE_WIFI);
         if (sessionNetwork == null) {
+            ConnectionTrace.mark("no Wi-Fi");
             stopIfIdle();
             return;
         }
@@ -305,6 +312,7 @@ public class ConnectionService extends Service {
                     wifi.endSession();
                 }
             } catch (RuntimeException ex) {
+                ConnectionTrace.mark("service error");
                 Logger.log(Logger.LEVEL.DEBUG, ex);
             } finally {
                 main_handler.post(() -> {
@@ -529,7 +537,9 @@ public class ConnectionService extends Service {
             }
         }
 
+        ConnectionTrace.begin(from_shortcut);
         if (!from_shortcut && Provider.isSSIDDisabled(this, SSID)) {
+            ConnectionTrace.mark("disabled");
             Logger.log(this, "Not starting: SSID is disabled by user (" + SSID + ")");
             stopIfIdle();
         } else if (Provider.isSSIDSupported(this, SSID) || from_shortcut ||
@@ -537,6 +547,7 @@ public class ConnectionService extends Service {
             Logger.log(this, source);
             enqueue(intent);
         } else {
+            ConnectionTrace.mark("unknown SSID");
             Logger.log(this, "Not starting: SSID is not supported (" + SSID + ")");
             stopIfIdle();
         }
@@ -707,8 +718,10 @@ public class ConnectionService extends Service {
 
         boolean unknownNetwork = !from_shortcut && !Provider.isSSIDSupported(this, SSID);
 
+        ConnectionTrace.mark("Wi-Fi / IP / DNS");
         // Wait for IP before detecting the Provider
         if (!waitForIP(unknownNetwork)) {
+            ConnectionTrace.mark("IP/DNS unavailable or stopped");
             if (running.get()) {
                 notify(Provider.RESULT.ERROR);
                 running.set(false);
@@ -721,8 +734,20 @@ public class ConnectionService extends Service {
             Logger.log(Logger.LEVEL.DEBUG, "Warning: VPN detected!");
         }
 
+        ConnectivityManager connectivity = wifi.getConnectivityManager();
+        NetworkCapabilities caps = connectivity.getNetworkCapabilities(sessionNetwork);
+        boolean captive = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
+        NetworkCapabilities active = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+        if (active != null && active.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            ConnectionTrace.mark("mobile default");
+        }
+        if (captive) ConnectionTrace.mark("Android portal");
         if (unknownNetwork) {
-            if (!Provider.dnsCheck(this)) {
+            // Skip the operator-specific DNS heuristic only for explicitly opted-in networks.
+            boolean optedInPortal = pref_wifi_any_ssid && captive;
+            ConnectionTrace.mark(optedInPortal ? "unknown SSID / portal" : "unknown SSID / DNS probe");
+            if (!optedInPortal && !Provider.dnsCheck(this)) {
+                ConnectionTrace.mark("no match");
                 Logger.log(this, "Stopping by dns probe (unknown network)");
                 running.set(false);
                 return;
@@ -736,10 +761,8 @@ public class ConnectionService extends Service {
 
         Gen204 gen_204 = new Gen204(this, running);
 
-        Provider provider = Provider.find(this, running)
-                .setRunningListener(running)
-                .setGen204(gen_204)
-                .setCallback(new Provider.ICallback() {
+        ConnectionTrace.mark("detect portal");
+        Provider.ICallback progressCallback = new Provider.ICallback() {
                     @Override
                     public void onProgressUpdate(int progress) {
                         notify.progress(progress).show();
@@ -749,17 +772,46 @@ public class ConnectionService extends Service {
                     public void onProgressUpdate(int progress, String message) {
                         notify.text(message).progress(progress).show();
                     }
-                });
-
+                };
+        Provider provider = Provider.find(this, running)
+                .setRunningListener(running).setGen204(gen_204).setCallback(progressCallback);
+        if (!provider.profile().isEmpty()) ConnectionTrace.mark("MT/" + provider.profile());
         notify.text(getString(R.string.auth_waiting)).show();
 
         // Try to connect
         Logger.log(getString(R.string.algorithm_name, provider.getName()));
         long started = System.currentTimeMillis();
+        ConnectionTrace.mark(provider.getClass().getSimpleName());
         Provider.RESULT result = connect(provider);
+
+        if ((result == Provider.RESULT.ERROR || result == Provider.RESULT.NOT_SUPPORTED)
+                && !provider.profile().isEmpty() && sameWifi() && settings.getBoolean("wifi_reserve",true)) {
+            Gen204Result fresh = gen_204.check(false);
+            if (!sameWifi()) return;
+            if (fresh.isConnected()) result = Provider.RESULT.ALREADY_CONNECTED;
+            else {
+                Provider backup = provider.alternative(fresh.getResponse());
+                if (backup!=null && sameWifi()) {
+                    ConnectionTrace.mark("reserve/" + backup.getClass().getSimpleName());
+                    provider = backup.setRunningListener(running).setGen204(gen_204).setCallback(progressCallback);
+                    result = provider.start();
+                }
+            }
+        }
+        if ((result == Provider.RESULT.CONNECTED || result == Provider.RESULT.ALREADY_CONNECTED) && sameWifi()) {
+            boolean confirmed = gen_204.confirm(sessionNetwork);
+            ConnectionTrace.mark(confirmed ? "Wi-Fi HTTPS 204" : "Wi-Fi unconfirmed");
+            if (!confirmed) result = Provider.RESULT.ERROR;
+        }
 
         // Ignore stale results after handover.
         if (sameWifi()) {
+            ConnectionTrace.mark(result.name());
+            if (result == Provider.RESULT.CONNECTED) provider.rememberSuccess();
+            if (provider instanceof pw.thedrhax.mosmetro.authenticator.providers.Unknown
+                    && (result == Provider.RESULT.ERROR || result == Provider.RESULT.NOT_SUPPORTED)) {
+                Logger.log(getString(R.string.portal_manual_hint));
+            }
             notify(result);
             if (result != Provider.RESULT.RESTART) {
                 history.add(SSID, provider.getName(), result.name(),
@@ -813,6 +865,11 @@ public class ConnectionService extends Service {
             long after = android.os.SystemClock.elapsedRealtime();
             RadioStats.record(this, after - sampleStart, baseline, after - before, online);
             if (!online) {
+                if (!settings.getBoolean("wifi_smart",true)) {
+                    running.set(false);
+                    break;
+                }
+                ConnectionTrace.mark("recheck Wi-Fi");
                 if (!running.sleep(1500) || !sameWifi()) break;
                 if (!isConnected(gen_204)) break;
             }

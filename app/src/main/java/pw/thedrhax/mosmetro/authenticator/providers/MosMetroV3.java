@@ -265,6 +265,6 @@ public class MosMetroV3 extends Provider {
             return false;
         }
 
-        return redirect.contains("welcome.wi-fi.ru");
+        return MetroPortal.host(redirect, "welcome.wi-fi.ru");
     }
 }

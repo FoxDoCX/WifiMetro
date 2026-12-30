@@ -127,7 +127,7 @@ public class MAInet extends Provider {
      */
     public static boolean match(HttpResponse response) {
         try {
-            return response.parseAnyRedirect().contains("wifi.mai.ru");
+            return MetroPortal.host(response.parseAnyRedirect(), "wifi.mai.ru");
         } catch (ParseException ex1) {
             return false;
         }

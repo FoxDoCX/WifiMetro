@@ -122,7 +122,7 @@ public class Bmstu extends Provider {
      */
     public static boolean match(HttpResponse response) {
         try {
-            return response.parseAnyRedirect().contains("lbpfs.bmstu.ru:8003");
+            return MetroPortal.host(response.parseAnyRedirect(), "lbpfs.bmstu.ru:8003");
         } catch (ParseException ex1) {
             return false;
         }

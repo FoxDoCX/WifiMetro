@@ -120,15 +120,15 @@ class TravelFiles : Activity() {
                         val payload=backup()
                         requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { it.write(payload) }
                     } else {
-                        val max = if (task == "map") DataFeed.LIMIT else 4194304
+                        val max = if (task=="profiles") WifiProfiles.LIMIT else if (task == "map") DataFeed.LIMIT else 4194304
                         val bytes = requireNotNull(contentResolver.openInputStream(uri)).use { MapDownload.read(it,max) }
-                        if (task == "map") check(MapPack.install(this,bytes)) else restore(bytes)
+                        if (task=="profiles") WifiProfiles.install(this,bytes) else if (task == "map") check(MapPack.install(this,bytes)) else restore(bytes)
                     }
                     true
                 } catch (_: Exception) { false }
                 runOnUiThread {
                     Toast.makeText(this,if (ok) "Готово" else "Ошибка файла, подписи или версии",Toast.LENGTH_LONG).show()
-                    if (ok && task != "backup") startActivity(Intent(this,SettingsActivity::class.java)
+                    if (ok && task != "backup" && task != "profiles") startActivity(Intent(this,SettingsActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("metroQuick",if (task=="restore") "tools" else "updates"))
                     finish()
                 }

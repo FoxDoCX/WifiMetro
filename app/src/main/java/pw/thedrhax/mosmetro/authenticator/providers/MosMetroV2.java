@@ -96,6 +96,7 @@ public class MosMetroV2 extends Provider {
 
     public MosMetroV2(final Context context, final HttpResponse res) {
         super(context);
+        final MetroPortal table = MetroPortal.active();
 
         /**
          * Checking Internet connection
@@ -109,18 +110,30 @@ public class MosMetroV2 extends Provider {
                     redirect = response.parseAnyRedirect();
                 } catch (ParseException ex) {
                     Logger.log(Logger.LEVEL.DEBUG, ex);
-                    Logger.log(Logger.LEVEL.DEBUG, "Redirect not found in response, using default");
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
                 }
 
+                if (redirect == null || !table.page.matcher(redirect).matches()) {
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
+                }
                 Uri uri = Uri.parse(redirect);
-                String path = uri.getPath();
+                String path = table.canonical(uri.getPath());
+                if (!profile().isEmpty() && !profile().equals(MetroPortal.group(path))) {
+                    vars.put("result", RESULT.NOT_SUPPORTED);
+                    return false;
+                }
+                pw.thedrhax.mosmetro.services.ConnectionTrace.portal(path.startsWith("/spb"));
 
+                spb = false;
+                mosmetro = false;
                 if (path.startsWith("/auth")) {
                     vars.put("branch", "default");
                 } else if (path.startsWith("/spb")) {
                     vars.put("branch", "spb");
                     spb = true;
-                } else if (path.isEmpty() || path.equals("/") || path.startsWith("/new")) {
+                } else if (path.isEmpty() || path.equals("/") || path.startsWith("/new") || path.startsWith("/metro")) {
                     String dn = uri.getQueryParameter("dn");
                     boolean ruckus = dn != null && dn.contains("ruckus");
 
@@ -409,6 +422,6 @@ public class MosMetroV2 extends Provider {
             return false;
         }
 
-        return redirect.matches("^https?://auth\\.wi-fi\\.ru/(auth|new|spb/)?(\\?.*)?$");
+        return MetroPortal.accepts(redirect);
     }
 }

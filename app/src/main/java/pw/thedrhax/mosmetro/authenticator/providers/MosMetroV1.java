@@ -148,7 +148,7 @@ public class MosMetroV1 extends Provider {
      */
     public static boolean match(HttpResponse response) {
         try {
-            return response.parseAnyRedirect().contains("login.wi-fi.ru");
+            return MetroPortal.host(response.parseAnyRedirect(), "login.wi-fi.ru");
         } catch (ParseException ex) {
             return false;
         }

@@ -40,7 +40,7 @@
     <string name="pref_category_main">Настройки</string>
     <string name="pref_category_quick">Быстрые действия</string>
     <string name="pref_category_connection">Подключение</string>
-    <string name="pref_category_connection_summary">Параметры фонового автологина</string>
+    <string name="pref_category_connection_summary">Профили Wi-Fi, повторный вход и диагностика</string>
     <string name="pref_category_notifications">Уведомления</string>
     <string name="pref_category_notifications_summary">Какие оповещения показывать</string>
     <string name="pref_category_updater">Обновления</string>
@@ -321,4 +321,5 @@
     <string name="captive_fix_adb">Без root? Один раз с ПК:\nadb shell pm grant pw.thedrhax.mosmetro android.permission.WRITE_SECURE_SETTINGS</string>
     <string name="delay_min_label">Минимум %1$d мс</string>
     <string name="delay_max_label">Максимум %1$d мс</string>
+    <string name="portal_manual_hint">Портал не распознан. Откройте уведомление Android о входе в сеть Wi-Fi.</string>
 </resources>

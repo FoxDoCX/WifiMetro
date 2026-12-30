@@ -20,6 +20,7 @@ package pw.thedrhax.mosmetro.authenticator;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import pw.thedrhax.mosmetro.authenticator.providers.MetroPortal;
 import androidx.preference.PreferenceManager;
 import androidx.annotation.NonNull;
 
@@ -164,10 +165,46 @@ public abstract class Provider extends LinkedList<Task> implements Task {
     @NonNull public static Provider find(Context context, HttpResponse response) {
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
 
+        return select(context, response, settings, null);
+    }
+
+    private String profile = "";
+    public String profile() { return profile; }
+    public void rememberSuccess() {
+        if (!profile.isEmpty()) settings.edit().putBoolean("wifi_web_"+profile, this instanceof MosMetroV2WV).apply();
+    }
+
+    public Provider alternative(HttpResponse response) {
+        if (profile.isEmpty() || !settings.getBoolean("wifi_reserve",true)
+                || !settings.getBoolean("pref_mosmetro_v2_wv",false)
+                || !"auto".equals(settings.getString("wifi_method","auto"))) return null;
+        Provider next = select(context,response,settings,this);
+        return profile.equals(next.profile) ? next : null;
+    }
+
+    private static Provider select(Context context, HttpResponse response, SharedPreferences settings, Provider previous) {
+        String operator = settings.getString("wifi_operator","auto");
+        String city = settings.getString("wifi_city","auto");
+        if ("manual".equals(operator) || "manual".equals(city)) return new Unknown(context,response);
+        if (MosMetroV2.match(response)) {
+            String path;
+            try {
+                path = MetroPortal.active().canonical(android.net.Uri.parse(response.parseAnyRedirect()).getPath());
+            } catch (java.text.ParseException e) { return new Unknown(context,response); }
+            String group = MetroPortal.group(path);
+            if (!"auto".equals(city) && !group.equals(city)) return new Unknown(context,response);
+            String method = settings.getString("wifi_method","auto");
+            boolean web = settings.getBoolean("pref_mosmetro_v2_wv",false)
+                    && (previous!=null ? previous instanceof MosMetroV2 :
+                    "web".equals(method) || ("auto".equals(method) && settings.getBoolean("wifi_web_"+group,true)));
+            Provider chosen = web ? new MosMetroV2WV(context,response) : new MosMetroV2(context,response);
+            chosen.profile = group;
+            return chosen;
+        }
+        if (!"auto".equals(city)) return new Unknown(context,response);
         if (MosMetroV3.match(response, settings)) return new MosMetroV3(context, response);
-        else if (MosMetroV2WV.match(response, settings)) return new MosMetroV2WV(context, response);
-        else if (MosMetroV2.match(response)) return new MosMetroV2(context, response);
         else if (MosMetroV1.match(response)) return new MosMetroV1(context, response);
+        else if ("mt".equals(operator)) return new Unknown(context,response);
         else if (MAInet.match(response)) return new MAInet(context, response);
         else if (Bmstu.match(response)) return new Bmstu(context, response);
         else if (ByFly.match(response)) return new ByFly(context, response);

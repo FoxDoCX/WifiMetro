@@ -180,6 +180,28 @@ public class Gen204 {
         return new Gen204Result();
     }
 
+    // Bind the *request* even when the user disabled process-wide binding.
+    public boolean confirm(android.net.Network wifi) {
+        if (wifi == null) return false;
+        for (String endpoint : new String[]{URL_RELIABLE[0], URL_RELIABLE[3]}) {
+            if (!running.get()) return false;
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = (java.net.HttpURLConnection) wifi.openConnection(new java.net.URL("https://" + endpoint));
+                conn.setConnectTimeout(3200);
+                conn.setReadTimeout(3200);
+                conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
+                if (conn.getResponseCode()==204) return true;
+            } catch (IOException ignored) {
+                // Try the second independent host.
+            } finally {
+                if (conn!=null) conn.disconnect();
+            }
+        }
+        return false;
+    }
+
     @Nullable
     public Gen204Result getLastResult() {
         return last_result;

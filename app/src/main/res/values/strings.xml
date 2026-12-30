@@ -346,4 +346,5 @@
     <string name="captive_fix_adb">No root? Run once from PC:\nadb shell pm grant pw.thedrhax.mosmetro android.permission.WRITE_SECURE_SETTINGS</string>
     <string name="delay_min_label">Minimum %1$d ms</string>
     <string name="delay_max_label">Maximum %1$d ms</string>
+    <string name="portal_manual_hint">Unknown portal. Use the Android Wi-Fi sign-in notification.</string>
 </resources>
