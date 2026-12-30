@@ -5,7 +5,7 @@ import android.view.*
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
 import kotlin.math.*
 
-internal class RegionDiagram(private val p: MetroUi.Palette, private val net: MetroNetwork,
+internal class RegionDiagram(private val p: MetroUi.Palette, private val net: MetroNetwork, cityId: String,
                              private val choose: (Stop) -> Unit): View(p.c) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
@@ -22,11 +22,47 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
     private var left = 0f
     private var top = 0f
     private var selected = emptyList<Stop>()
+    // Real coordinates from https://api.hh.ru/metro. Diagram units are not GPS coordinates.
+    private val coordinates = context.assets.open("region-coordinates.tsv").bufferedReader().useLines { rows ->
+        rows.filter { it.startsWith(cityId+"\t") }.associate {
+            val (_,key,lat,lon)=it.split('\t')
+            key to (lat.toDouble() to lon.toDouble())
+        }
+    }
+    private var nearest: Stop? = null
+    fun position(loc:android.location.Location?,center:Boolean):String {
+        nearest=null
+        invalidate()
+        if(loc==null) return ""
+        val result=FloatArray(1)
+        var distance=Float.MAX_VALUE
+        for(s in net.stops) {
+            val point=coordinates[s.key] ?: continue
+            android.location.Location.distanceBetween(loc.latitude,loc.longitude,point.first,point.second,result)
+            if(result[0]<distance) { distance=result[0]; nearest=s }
+        }
+        if(distance>15000) {
+            nearest=null
+            return "Вы за пределами выбранного города. Проверьте город на схеме"
+        }
+        val stop=nearest ?: return ""
+        if(center) {
+            unit=max(unit,32*d)
+            left=width*.5f-stop.x*unit
+            top=height*.5f-stop.y*unit*stretch
+        }
+        return "Ближайшая станция · "+stop.name+" ≈ "+distance.roundToInt()+" м · точность ±"+loc.accuracy.roundToInt()+" м"
+    }
     private val labels = mutableMapOf<Stop,RectF>()
     private fun x(s: Stop) = left+s.x*unit
     private var stretch = 1f
     private fun y(s: Stop) = top+s.y*unit*stretch
-    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) = fit(selected)
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+        if(nearest!=null && oldw>0 && oldh>0) {
+            left+=(w-oldw)/2f
+            top+=(h-oldh)/2f
+        } else fit(selected)
+    }
     fun fit(path: List<Stop>) {
         selected = path
         this.stops=net.stops.sortedByDescending { when(it) {
@@ -107,17 +143,23 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
             points[s.id].set(x(s)-r,y(s)-r,x(s)+r,y(s)+r)
             occupied.add(points[s.id])
         }
+        nearest?.let { s ->
+            paint.color=Color.WHITE
+            canvas.drawCircle(x(s),y(s),10*d,paint)
+            paint.color=0xff186bd8.toInt()
+            canvas.drawCircle(x(s),y(s),7*d,paint)
+        }
         labels.clear()
         paint.textSize=(unit*.78f).coerceIn(11*d,15*d)
-        for(s in stops) {
-            if(alpha(s)<255) continue
+        for(s in if(nearest==null) stops else stops.sortedBy { it!=nearest }) {
+            if(x(s) !in 0f..width.toFloat() || y(s) !in 0f..height.toFloat()) continue
             paint.isFakeBoldText=s in selected || s in transfers
-            val caption=captions[s.id]
+            val caption=if(unit>=24*d || s==nearest) s.name else captions[s.id]
             val w=paint.measureText(caption)+4*d
             val h=paint.textSize*.66f
-            val gap=radius*1.7f
-            for(dy in listOf(0f,-2*h,2*h)) {
-                for(l in listOf(x(s)+gap,x(s)-gap-w)) {
+            val gap=if(s==nearest) 13*d else radius*1.7f
+            for(dy in listOf(0f,-2*h,2*h,-3*h,3*h)) {
+                for(l in listOf(x(s)+gap,x(s)-gap-w,(x(s)-w/2).coerceIn(0f,max(0f,width-w)))) {
                     val t=y(s)+dy
                     val box=boxes[s.id]
                     box.set(l,t-h,l+w,t+h)
@@ -130,7 +172,7 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
                     paint.strokeWidth=3*d
                     canvas.drawText(caption,l+2*d,t+h*.54f,paint)
                     paint.style=Paint.Style.FILL
-                    paint.color=p.ink
+                    paint.color=if(alpha(s)<255 && s!=nearest) p.muted else p.ink
                     canvas.drawText(caption,l+2*d,t+h*.54f,paint)
                     break
                 }

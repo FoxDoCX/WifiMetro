@@ -209,7 +209,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         invalidate()
     }
     override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
-        if (path.isNotEmpty() && w > 0 && h > 0) fit()
+        if (anchor==null && path.isNotEmpty() && w > 0 && h > 0) fit()
     }
     private var anchor: Stop? = null
     private var offsetX = 0f
@@ -257,7 +257,7 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
         val distant = scale < .095f*d
         fun showStop(s: Stop) = shown(s) && when {
             !compact || s in path -> true
-            distant -> neighbours.getValue(s).size == 1
+            distant -> s.name in hubs || neighbours.getValue(s).size == 1
             else -> s.name in hubs || neighbours.getValue(s).size == 1 ||
                 (s in interchanges && max(abs(worldX(s)),abs(worldY(s))) > 1040)
         }
@@ -443,7 +443,6 @@ internal class MetroCanvas(private val p: MetroUi.Palette, private val net: Metr
             in interchanges -> changes.size+2
             else -> changes.size+3
         } }) {
-            if (distant && s !in path && (!s.line.startsWith("D") || path.isNotEmpty())) continue
             if (layers.getBoolean("hideText",false) && s !in path) continue
             if (labels.keys.any { it.name == s.name && hypot(x(it)-x(s),y(it)-y(s)) < 85*d }) continue
             val end = s == path.firstOrNull() || s == path.lastOrNull()

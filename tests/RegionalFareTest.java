@@ -4,6 +4,14 @@ import pw.thedrhax.mosmetro.activities.fragments.RegionalFare;
 public class RegionalFareTest {
     public static void main(String[] args) {
         var fare = RegionalFare.INSTANCE;
+        var december = LocalDate.of(2026,12,31);
+        var january = december.plusDays(1);
+        assert fare.reference("kzn",december)==46 && fare.reference("kzn",january)==50;
+        assert fare.reference("ekb",december)==42 && fare.reference("ekb",january)==50;
+        assert fare.reference("nsk",december)==55;
+        assert fare.reference("nn",december)==50;
+        assert fare.reference("sam",december)==37;
+        assert fare.reference("msk",december)==null && fare.reference("spb",december)==null;
         assert "42,5".equals(fare.manual("042,50"));
         assert "45,75".equals(fare.manual("45.75"));
         assert "0".equals(fare.manual("0"));

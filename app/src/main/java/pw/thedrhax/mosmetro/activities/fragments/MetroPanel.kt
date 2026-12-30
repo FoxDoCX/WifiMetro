@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.doAfterTextChanged
+import androidx.core.view.doOnPreDraw
 import pw.thedrhax.mosmetro.R
 import pw.thedrhax.mosmetro.activities.fragments.MetroNetwork.Stop
 
@@ -54,6 +55,9 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private val cities = linkedMapOf("msk" to "Москва","spb" to "Санкт-Петербург",
         "nsk" to "Новосибирск","nn" to "Нижний Новгород","kzn" to "Казань",
         "ekb" to "Екатеринбург","sam" to "Самара")
+    private val location = MapLocation(map,map::position)
+    private var regionLocation: MapLocation?=null
+    private var regionalSearch: (() -> Unit)?=null
     private var region: View? = null
     private fun cityMenu() {
         if(activeRide!=null) { expandRide(); return }
@@ -69,12 +73,14 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private fun askPrice(id:String) {
         val key="region.$id.fare"
         val body=column()
+        val reference=RegionalFare.reference(id,RegionalFare.today())
         val field=input(tr("Цена одной поездки, ₽","Fare per trip, ₽"),false).apply {
             inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.getString(key,""))
+            setText(prefs.getString(key,reference?.toString().orEmpty()))
             selectAll()
         }
         body.addView(label(tr("Цена одной поездки в рублях","Fare per trip in rubles"),15,p.muted))
+        if(reference!=null) body.addView(label("Справочно · $reference ₽"+if(id=="sam") " по банковской карте" else " за поездку",14,p.muted))
         body.addView(field,-1,-2)
         val dialog=menu(cities.getValue(id),body,android.R.string.cancel)
         val save=button(tr("Сохранить","Save")) {
@@ -100,9 +106,10 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private fun spbPrice(): TextView {
         val today=RegionalFare.today()
         val key="region.spb."
-        val initial=RegionalFare.bundled
+        val initial=if(today.year>=2027) RegionalFare.Prices(95,75,2027) else RegionalFare.bundled
         var prices=RegionalFare.Prices(prefs.getInt(key+"token",initial.token),
             prefs.getInt(key+"ticket",initial.ticket),prefs.getInt(key+"year",initial.year))
+        if(prices.year<initial.year) prices=initial
         val view=button("",13) {}
         fun display(status:String) {
             view.text=tr("Жетон ${prices.token} ₽ · Единый билет ${prices.ticket} ₽",
@@ -134,13 +141,50 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         return view
     }
 
+    private fun regionFare(id:String): TextView {
+        val custom=prefs.getString("region.$id.fare",null)
+        if(id=="spb" && custom==null) return spbPrice()
+        val ref=RegionalFare.reference(id,RegionalFare.today())
+        val title=when {
+            custom!=null -> "Моя цена · $custom ₽"
+            ref!=null -> "Поездка · $ref ₽"+if(id=="sam") " по карте" else ""
+            else -> "Указать цену поездки"
+        }
+        return button("$title   ✎",15) { opened?.dismiss(); askPrice(id) }.apply { setTextColor(p.accent) }
+    }
+
+    private fun regionalTools(id:String) {
+        val body=column()
+        body.addView(label("Тарифы · "+cities.getValue(id),17))
+        body.addView(regionFare(id),-1,-2)
+        body.addView(button("Указать свою цену",15) { askPrice(id) },-1,-2)
+        if(prefs.contains("region.$id.fare")) {
+            val ref=RegionalFare.reference(id,RegionalFare.today())
+            val reset=if(ref==null) "Вернуть проверку тарифов" else "Использовать справочный тариф · $ref ₽"
+            body.addView(button(reset,15) {
+                opened?.dismiss()
+                prefs.edit().remove("region.$id.fare").apply()
+                showCity(id)
+            },-1,-2)
+        }
+        body.addView(label("Схема и координаты станций обновляются с приложением. "+
+            if(id=="spb") "Источник тарифов · metro.spb.ru" else "Справочные цены встроены. Свою цену можно изменить в любое время.",14,p.muted))
+        body.addView(button("Моё местоположение") { opened?.dismiss(); post { locate() } },-1,-2)
+        body.addView(button("Выбрать город") { cityMenu() },-1,-2)
+        sheet("Обновление данных",body)
+    }
+
     private fun showCity(id:String) {
+        location.stop()
+        regionLocation?.stop()
+        regionLocation=null
+        regionalSearch=null
         region?.let { removeView(it) }
         region=null
         val moscow=id=="msk" || id !in cities
         for(i in 0 until childCount) getChildAt(i).visibility=if(moscow) VISIBLE else GONE
         prefs.edit().putString("diagram_city",if(moscow) "msk" else id).apply()
-        if(moscow) return
+        if(moscow) { post { if(map.isShown) location.resume() }; return }
         val network=MetroNetwork(context.assets.open("regions/$id.tsv"),false)
         val body=column()
         body.setPadding(dp(10),dp(6),dp(10),dp(8))
@@ -183,6 +227,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 filter()
                 dialog.show()
             }
+            regionalSearch={ pick(origin==null || destination!=null) }
             val fields=LinearLayout(context)
             fields.addView(button(a?.name ?: tr("Отправление","From"),14){ pick(true) },weight())
             fields.addView(button("⇄",21){
@@ -203,22 +248,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 }.apply { setTextColor(p.accent) },-1,-2)
             }
         }
+        header.addView(button("⌖",24) { locate() }.apply { contentDescription="Моё местоположение" },dp(46),-2)
         header.addView(button(tr("Сброс","Reset"),14) {
             origin=null;destination=null;refresh()
         },dp(82),-2)
-        diagram=RegionDiagram(p,network) { s ->
+        diagram=RegionDiagram(p,network,id) { s ->
             if(origin==null && destination!=s) origin=s
             else if(destination==null && s!=origin) destination=s
             else { origin=s;destination=null }
             refresh()
         }
         body.addView(diagram,LayoutParams(-1,0,1f))
-        body.addView(if(id=="spb") spbPrice() else {
-            val fare=prefs.getString("region.$id.fare",null)
-            button(if(fare==null) tr("Указать цену поездки","Set trip fare")
-                else tr("Поездка · $fare ₽   ✎","Trip · $fare ₽   ✎"),15) { askPrice(id) }
-                .apply { setTextColor(p.accent) }
-        },-1,-2)
+        regionLocation=MapLocation(diagram,diagram::position)
+        body.addView(regionFare(id),-1,-2)
         body.addView(footer,-1,-2)
         region=body
         addView(body,-1,-1)
@@ -376,15 +418,21 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         showCity(prefs.getString("diagram_city","msk") ?: "msk")
     }
 
-    private val location = MapLocation(map)
-    private fun locate() = location.center(activity())
+    private fun locate() {
+        val target=regionLocation ?: location
+        // Settings switches tabs first. Wait for the new map size before centering.
+        doOnPreDraw {
+            if(isShown && target===(regionLocation ?: location)) target.center(activity())
+        }
+        invalidate()
+    }
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (isVisible) post { if (isShown) location.resume() } else location.stop()
+        if (isVisible) post { if (isShown) (regionLocation ?: location).resume() } else (regionLocation ?: location).stop()
     }
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus && isShown) location.resume()
+        if (hasWindowFocus && isShown) (regionLocation ?: location).resume()
     }
 
     private fun expandRide() {
@@ -623,7 +671,17 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     }
 
     fun shortcut(key: String) {
-        if(region!=null) showCity("msk")
+        if(region!=null) {
+            val id=prefs.getString("diagram_city",null) ?: return
+            when(key) {
+                "location" -> locate()
+                "search" -> regionalSearch?.invoke()
+                "wifi" -> diagnostics()
+                "updates","tools","wallet" -> regionalTools(id)
+                else -> android.widget.Toast.makeText(context,"Эта функция доступна на схеме Москвы",android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         when (key) {
             "recent" -> recent()
             "search" -> search(from==null || to!=null,planning=true)
@@ -1225,6 +1283,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
 
     override fun onDetachedFromWindow() {
         location.stop()
+        regionLocation?.stop()
         opened?.dismiss()
         if (activeRide !== opened) activeRide?.dismiss()
         super.onDetachedFromWindow()

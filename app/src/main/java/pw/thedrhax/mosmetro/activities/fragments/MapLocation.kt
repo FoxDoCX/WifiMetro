@@ -8,7 +8,7 @@ import android.location.*
 import android.os.SystemClock
 import android.widget.Toast
 
-internal class MapLocation(private val map: MetroCanvas) : LocationListener {
+internal class MapLocation(private val map: android.view.View, private val position: (Location?,Boolean) -> String) : LocationListener {
     private val c = map.context
     private val manager = c.getSystemService(LocationManager::class.java)
     private val fine = Manifest.permission.ACCESS_FINE_LOCATION
@@ -21,7 +21,7 @@ internal class MapLocation(private val map: MetroCanvas) : LocationListener {
         if (focusNext && map.isShown) message("Нет свежих координат. Повторите на поверхности")
         focusNext = false
     }
-    private val expire = Runnable { map.position(null,false) }
+    private val expire = Runnable { position(null,false) }
     private fun message(s: String) = Toast.makeText(c,s,Toast.LENGTH_LONG).show()
     private fun permitted() = c.checkSelfPermission(coarse)==PERMISSION_GRANTED ||
         c.checkSelfPermission(fine)==PERMISSION_GRANTED
@@ -50,12 +50,13 @@ internal class MapLocation(private val map: MetroCanvas) : LocationListener {
         focusNext = false
         map.removeCallbacks(timeout)
         map.removeCallbacks(expire)
-        map.position(null,false)
+        position(null,false)
     }
     @android.annotation.SuppressLint("MissingPermission")
     private fun start(center: Boolean) {
         if (!permitted() || manager==null) return
         if (center) {
+            if (!listening) message("Определяем местоположение…")
             focusNext = true
             map.removeCallbacks(timeout)
             map.postDelayed(timeout,20000)
@@ -85,14 +86,14 @@ internal class MapLocation(private val map: MetroCanvas) : LocationListener {
         if (!listening || !map.isShown || age !in 0L..60000L || !loc.hasAccuracy() ||
             loc.elapsedRealtimeNanos<newest) return
         newest = loc.elapsedRealtimeNanos
-        val feedback = map.position(loc,focusNext)
+        val feedback = position(loc,focusNext)
         if (focusNext) message(feedback)
         focusNext = false
         map.removeCallbacks(timeout)
         map.removeCallbacks(expire)
         map.postDelayed(expire,61000-age)
     }
-    override fun onProviderDisabled(provider: String) { map.position(null,false) }
+    override fun onProviderDisabled(provider: String) { position(null,false) }
     override fun onProviderEnabled(provider: String) {}
     override fun onStatusChanged(provider: String,status: Int,extras: android.os.Bundle?) {}
 }

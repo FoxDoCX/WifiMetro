@@ -16,6 +16,17 @@ internal object RegionalFare {
     data class Prices(val token:Int, val ticket:Int, val year:Int)
     // https://metro.spb.ru/tariffs2026.html
     val bundled = Prices(95,65,2026)
+    fun reference(id:String,date:LocalDate):Int? {
+        val next=date.year>=2027
+        return when(id) {
+            "nsk" -> 55
+            "nn" -> 50
+            "ekb" -> if(next) 50 else 42
+            "kzn" -> if(next) 50 else 46
+            "sam" -> 37 // bank card
+            else -> null
+        }
+    }
     fun today(): LocalDate = LocalDate.now(ZoneId.of("Europe/Moscow"))
 
     fun parse(html:String, date:LocalDate): Prices {
