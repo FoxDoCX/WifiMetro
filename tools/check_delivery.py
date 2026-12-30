@@ -86,8 +86,7 @@ def apks():
             require(digest(data)==checks[name],"checksum mismatch")
             apk=Path(tmp)/name
             apk.write_bytes(data)
-            cert=subprocess.check_output([tools/"apksigner","verify","--print-certs",apk],text=True)
-            require(re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)",cert)==[CERT],"signer")
+            subprocess.run(["java","-cp",str(tools/"lib/apksigner.jar"),str(ROOT/"tools/CheckSigner.java"),str(apk),CERT],check=True)
             meta=subprocess.check_output([tools/"aapt","dump","badging",apk],text=True,errors="replace")
             m=re.match(r"package: name='pw\.thedrhax\.mosmetro' versionCode='(\d+)' versionName='([^']+)'",meta)
             require(m and m[2]==tag[1:] and "application-debuggable" not in meta,"APK metadata")
