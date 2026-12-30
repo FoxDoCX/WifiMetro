@@ -70,6 +70,21 @@ def fare_evidence(text):
     if not pair: return {"effective":effective}
     return dict(effective=effective,confirmed_by=official,official=[int(pair[1]),int(pair[2])])
 
+def station_pages(links):
+    # Two in flight at most. Respect the provider's rate limits.
+    from concurrent.futures import ThreadPoolExecutor
+    def read(link):
+        time.sleep(.55)
+        try: return get(link)
+        except HTTPError as exc:
+            if exc.code==429: raise
+        except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
+            pass
+    with ThreadPoolExecutor(2) as pool:
+        for i in range(0,len(links),2):
+            batch=links[i:i+2]
+            yield from zip(batch,pool.map(read,batch))
+
 def reserve(topic,folder,url):
     html = get(url)
     if url==HH:
@@ -111,23 +126,24 @@ def reserve(topic,folder,url):
             data = {"links":links}
             result = {"links":len(links)}
         else:
-            pages,missing,names = {},[],{}
-            for link in links:
-                time.sleep(.45)
-                try:
-                    page = get(link)
-                except (URLError,TimeoutError,ConnectionError,http.client.HTTPException,ValueError):
+            pages,missing,names,hours = {},[],{},{}
+            for link,page in station_pages(links):
+                if page is None:
                     missing.append(link)
                     if len(missing)>=10: raise ValueError("station pages unavailable")
                     continue
-                rows = track_times(plain(page))
+                text=plain(page)
+                opened=re.search(r"Ежедневно ([012]\d:[0-5]\d) ([012]\d:[0-5]\d)",text)
+                if opened: hours[link]=list(opened.groups())
+                rows = track_times(text)
                 if rows:
                     pages[link]=rows
                     title=re.search(r"<h1[^>]*>Станция метро ([^<]+)</h1>",page)
                     if title: names[link]=unescape(title[1]).strip()
             if len(pages)<50: raise ValueError("insufficient train times")
-            result = {"stations":len(pages),"directory":len(links),"failed":len(missing)}
-            data = {"by_track":pages,"station_names":names,"failed":missing}
+            if len(names)<len(pages)*.9: raise ValueError("station names missing")
+            result = {"stations":len(pages),"named":len(names),"hours":len(hours),"directory":len(links),"failed":len(missing)}
+            data = {"by_track":pages,"station_names":names,"opening_hours":hours,"failed":missing}
     save(folder,topic,dict(data,source=url))
     return result
 
@@ -142,7 +158,7 @@ def check(topic,folder,url):
     if topic in OSM:
         query = "[out:json][timeout:28];"+OSM[topic]
         payload = json.loads(get(url+"?"+urllib.parse.urlencode({"data":query})))
-        if payload.get("remark") or not payload.get("elements"): raise ValueError("incomplete OSM response")
+        if payload.get("remark") or len(payload.get("elements",[]))<100: raise ValueError("incomplete OSM response")
         save(folder,topic,payload)
         return {"objects":len(payload["elements"])}
     if topic=="schedule":
@@ -194,10 +210,13 @@ PAIRS = {
     "fares":[PRICE,WEB["fares"],PRICE,"https://mosmetro.ru/mobile-app-screens/tariffs"],
     "closures":[TG,WEB["closures"],TG,"https://transport.mos.ru/mostrans/all_news"],
     "stations":[HH,WEB["stations"],HH,VG],
-    "schedule":[WEB["stations"],VG],
+    "schedule":[VG,WEB["stations"]],
 }
 for topic in OSM:
-    PAIRS[topic] = ["https://overpass.kumi.systems/api/interpreter","https://overpass-api.de/api/interpreter"]
+    PAIRS[topic] = ["https://overpass-api.de/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass-api.de/api/interpreter"]
 
 def snapshot(topic):
     name = dict(fares="tariffs.json",closures="closures.json",stations="metro.tsv",
