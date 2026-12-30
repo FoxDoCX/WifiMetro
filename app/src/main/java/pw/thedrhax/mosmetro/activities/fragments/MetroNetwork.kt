@@ -3,7 +3,7 @@ package pw.thedrhax.mosmetro.activities.fragments
 import java.io.InputStream
 import java.util.PriorityQueue
 
-class MetroNetwork(input: InputStream) {
+class MetroNetwork @JvmOverloads constructor(input: InputStream, private val moscow: Boolean = true) {
     data class Stop(val id: Int, val line: String, val name: String, val x: Int, val y: Int,
                     val color: Int, val title: String) {
         val key = "$line/$name"
@@ -56,7 +56,7 @@ class MetroNetwork(input: InputStream) {
         "Белорусская" to "белорусский вокзал аэроэкспресс шереметьево",
         "Савёловская" to "савёловский вокзал", "Аэропорт Внуково" to "аэропорт внуково vko",
         "Парк Победы" to "поклонная гора музей победы")
-    fun landmark(s: Stop) = landmarks[s.name].orEmpty()
+    fun landmark(s: Stop) = if(moscow) landmarks[s.name].orEmpty() else ""
     fun search(query: String): List<Stop> {
         val q = norm(query)
         return sorted.filter { keys.getValue(it).contains(q) || (q.length >= 3 && norm(landmark(it)).contains(q)) }.sortedBy { !keys.getValue(it).startsWith(q) }

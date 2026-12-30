@@ -51,6 +51,179 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     }
     private fun weight() = LayoutParams(0,-2,1f)
     private fun column() = LinearLayout(context).apply { orientation = VERTICAL }
+    private val cities = linkedMapOf("msk" to "Москва","spb" to "Санкт-Петербург",
+        "nsk" to "Новосибирск","nn" to "Нижний Новгород","kzn" to "Казань",
+        "ekb" to "Екатеринбург","sam" to "Самара")
+    private var region: View? = null
+    private fun cityMenu() {
+        if(activeRide!=null) { expandRide(); return }
+        val body=column()
+        val dialog=menu(tr("Выберите город","Select city"),ScrollView(context).apply { addView(body) },android.R.string.cancel)
+        for((id,name) in cities) body.addView(button(name) {
+            dialog.dismiss()
+            if(id=="msk" || id=="spb") showCity(id) else askPrice(id)
+        },-1,-2)
+        dialog.show()
+    }
+
+    private fun askPrice(id:String) {
+        val key="region.$id.fare"
+        val body=column()
+        val field=input(tr("Цена одной поездки, ₽","Fare per trip, ₽"),false).apply {
+            inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(prefs.getString(key,""))
+            selectAll()
+        }
+        body.addView(label(tr("Цена одной поездки в рублях","Fare per trip in rubles"),15,p.muted))
+        body.addView(field,-1,-2)
+        val dialog=menu(cities.getValue(id),body,android.R.string.cancel)
+        val save=button(tr("Сохранить","Save")) {
+            val value=RegionalFare.manual(field.text.toString())
+            if(value==null) {
+                field.error=tr("Введите от 0 до 9999,99 ₽","Enter 0 to 9999.99 ₽")
+            } else {
+                prefs.edit().putString(key,value).apply()
+                dialog.dismiss()
+                showCity(id)
+            }
+        }.apply { background=p.shape(p.accent);setTextColor(p.surface) }
+        body.addView(save,-1,-2)
+        field.setOnEditorActionListener { _,action,_ ->
+            action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE && save.performClick()
+        }
+        dialog.show()
+        field.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+
+    private fun spbPrice(): TextView {
+        val today=RegionalFare.today()
+        val key="region.spb."
+        val initial=RegionalFare.bundled
+        var prices=RegionalFare.Prices(prefs.getInt(key+"token",initial.token),
+            prefs.getInt(key+"ticket",initial.ticket),prefs.getInt(key+"year",initial.year))
+        val view=button("",13) {}
+        fun display(status:String) {
+            view.text=tr("Жетон ${prices.token} ₽ · Единый билет ${prices.ticket} ₽",
+                "Token ${prices.token} ₽ · Single ticket ${prices.ticket} ₽")+"\n"+status
+        }
+        fun sync() {
+            view.isEnabled=false
+            display(tr("Проверяем тарифы…","Checking fares…"))
+            val date=RegionalFare.today()
+            kotlin.concurrent.thread(name="MetroSpbFare") {
+                val fresh=runCatching { RegionalFare.load(date) }.getOrNull()
+                if(fresh!=null) {
+                    prefs.edit().putInt(key+"token",fresh.token).putInt(key+"ticket",fresh.ticket)
+                        .putInt(key+"year",fresh.year).putString(key+"checked",date.toString()).apply()
+                }
+                view.post {
+                    view.isEnabled=true
+                    if(fresh!=null) {
+                        prices=fresh
+                        display(tr("metro.spb.ru · проверено сегодня","metro.spb.ru · checked today"))
+                    } else display(tr("Данные за ${prices.year} г. · Повторить проверку","Fares for ${prices.year} · Retry"))
+                }
+            }
+        }
+        view.setOnClickListener { sync() }
+        if(prefs.getString(key+"checked",null)==today.toString())
+            display(tr("metro.spb.ru · проверено сегодня","metro.spb.ru · checked today"))
+        else sync()
+        return view
+    }
+
+    private fun showCity(id:String) {
+        region?.let { removeView(it) }
+        region=null
+        val moscow=id=="msk" || id !in cities
+        for(i in 0 until childCount) getChildAt(i).visibility=if(moscow) VISIBLE else GONE
+        prefs.edit().putString("diagram_city",if(moscow) "msk" else id).apply()
+        if(moscow) return
+        val network=MetroNetwork(context.assets.open("regions/$id.tsv"),false)
+        val body=column()
+        body.setPadding(dp(10),dp(6),dp(10),dp(8))
+        val header=LinearLayout(context)
+        header.addView(button(cities.getValue(id)+"  ▾",17) { cityMenu() },weight())
+        body.addView(header)
+        val footer=column()
+        fun remembered(field:String) = network.stops.find { it.key==prefs.getString("region.$id.$field",null) }
+        var origin=remembered("from")
+        var destination=remembered("to")
+        lateinit var diagram: RegionDiagram
+        fun refresh() {
+            val a=origin
+            val b=destination
+            prefs.edit().putString("region.$id.from",a?.key).putString("region.$id.to",b?.key).apply()
+            val route=if(a!=null && b!=null) network.route(a,b) else null
+            diagram.fit(route?.path ?: listOfNotNull(a,b))
+            footer.removeAllViews()
+            fun pick(start:Boolean) {
+                val list=column()
+                val query=input(tr("Поиск станции","Find station"),false)
+                val content=column().apply {
+                    addView(query,-1,-2)
+                    addView(ScrollView(context).apply { addView(list) },LayoutParams(-1,0,1f))
+                }
+                val dialog=menu(if(start) tr("Отправление","From") else tr("Куда едем","To"),
+                    content,android.R.string.cancel)
+                fun filter() {
+                    list.removeAllViews()
+                    val found=network.search(query.text.toString().trim())
+                    if(found.isEmpty()) list.addView(label(tr("Станция не найдена","No stations found"),15))
+                    for(s in found) list.addView(button("${s.line}  ·  ${s.name}",15) {
+                        dialog.dismiss()
+                        if(start) { origin=s; if(destination==s) destination=null }
+                        else { destination=s; if(origin==s) origin=null }
+                        refresh()
+                    },-1,-2)
+                }
+                query.doAfterTextChanged { filter() }
+                filter()
+                dialog.show()
+            }
+            val fields=LinearLayout(context)
+            fields.addView(button(a?.name ?: tr("Отправление","From"),14){ pick(true) },weight())
+            fields.addView(button("⇄",21){
+                origin=b; destination=a; refresh()
+            }.apply { contentDescription=tr("Поменять местами","Swap") },dp(46),-2)
+            fields.addView(button(b?.name ?: tr("Куда едем","To"),14){ pick(false) },weight())
+            footer.addView(fields)
+            if(route!=null) {
+                footer.addView(button("≈ ${route.minutes} "+tr("мин","min")+"   ·   "+tr("Пересадки","Transfers")+" ${route.changes.size}  ▴",15){
+                    val steps=column()
+                    route.path.forEachIndexed { i,s ->
+                        val prefix=if(i in route.changes) tr("Пересадка → ","Transfer → ") else ""
+                        steps.addView(label("$prefix${s.line} · ${s.name}",16).apply { setPadding(0,dp(7),0,dp(7)) })
+                    }
+                    steps.addView(label(tr("Оценка без расписания. 2,5 мин на перегон, 3 мин на переход и 75 с на ожидание поезда.",
+                        "Estimate only. 150 s per stop, 180 s per transfer, 75 s per boarding."),14))
+                    sheet(cities.getValue(id),steps)
+                }.apply { setTextColor(p.accent) },-1,-2)
+            }
+        }
+        header.addView(button(tr("Сброс","Reset"),14) {
+            origin=null;destination=null;refresh()
+        },dp(82),-2)
+        diagram=RegionDiagram(p,network) { s ->
+            if(origin==null && destination!=s) origin=s
+            else if(destination==null && s!=origin) destination=s
+            else { origin=s;destination=null }
+            refresh()
+        }
+        body.addView(diagram,LayoutParams(-1,0,1f))
+        body.addView(if(id=="spb") spbPrice() else {
+            val fare=prefs.getString("region.$id.fare",null)
+            button(if(fare==null) tr("Указать цену поездки","Set trip fare")
+                else tr("Поездка · $fare ₽   ✎","Trip · $fare ₽   ✎"),15) { askPrice(id) }
+                .apply { setTextColor(p.accent) }
+        },-1,-2)
+        body.addView(footer,-1,-2)
+        region=body
+        addView(body,-1,-1)
+        refresh()
+    }
     init {
         val wide = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         orientation = if (wide) HORIZONTAL else VERTICAL
@@ -134,6 +307,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 if(map.path.isEmpty()) map.overview() else map.animateFit()
             },dp(98),dp(36))
         }
+        choices.addView(button("Москва ▾",14) { cityMenu() },dp(94),dp(36))
         frame.addView(choices,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=dp(68) })
         adjust.addView(button("✓",23) {
             adjust.visibility = GONE
@@ -199,6 +373,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         else addView(bottom,-1,-2)
         setBackgroundColor(if (p.dark) 0xff101c29.toInt() else 0xfff4f7fa.toInt())
         update()
+        showCity(prefs.getString("diagram_city","msk") ?: "msk")
     }
 
     private val location = MapLocation(map)
@@ -448,6 +623,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     }
 
     fun shortcut(key: String) {
+        if(region!=null) showCity("msk")
         when (key) {
             "recent" -> recent()
             "search" -> search(from==null || to!=null,planning=true)
