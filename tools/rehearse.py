@@ -22,6 +22,14 @@ def main():
                    and n["tags"].get("railway") in ("station","halt")]
         require(distances and min(distances)<100,"unverified station "+row["station"])
         print(row["station"],round(min(distances)),"m from OSM")
+    from rail_coverage import supplement,rail_links
+    from review_sources import get
+    rail=supplement(reviews["schedule"],rail_links(get))
+    for line in ("D1","D2","D3","D4","14"):
+        covered=sum("rail" in row for key,row in rail.items() if key.startswith(line+"/"))
+        require(covered>0,"missing railway "+line)
+        print(line,"board links",covered)
+    require(sum("tracks" in row for row in rail.values())>=100,"low track coverage")
     files,body,changed=candidate(ROOT/"updates",reviews)
     print("Dry run",json.loads(body)["revision"],"changed",changed)
 

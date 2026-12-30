@@ -19,6 +19,14 @@ def lines():
             result.setdefault(norm(name),[]).append(code+"/"+name)
     return result
 
+ALIASES = {
+    "Москва (Курский вокзал)":"Курская",
+    "Москва (Белорусский вокзал)":"Белорусская",
+    "Москва (Савёловский вокзал)":"Савёловская",
+    "Матвеевская":"Матвеевское",
+    "Люберцы 1":"Люберцы",
+}
+
 def rail_links(fetch):
     index = lines()
     links = {}
@@ -26,9 +34,19 @@ def rail_links(fetch):
         path = "mtsk" if code=="14" else "mtsd-"+code[1]
         page=fetch(RAIL+"regiony/moskva/"+path+"/")
         for slug,name in re.findall(r'/elektrichki/stantsii/([a-z0-9-]+)/","name":"([^"]+)"',page):
-            for key in index.get(norm(unescape(name).partition(" (")[0]),[]):
+            label=unescape(name).removesuffix(", МЦК")
+            canonical=ALIASES.get(label,label.partition(" (")[0])
+            for key in index.get(norm(canonical),[]):
                 if key.startswith(code+"/"):
                     links.setdefault(key,set()).add(slug)
+        time.sleep(.4)
+    # Two additional branches indexed only as radial services. Exclude
+    # the unrelated Malino station on the Paveletsky line.
+    for line,key,slug in [("leningradskoe","D3/Левобережная","levoberezhnaya"),
+                          ("kievskoe","D4/Новопеределкино","novoperedelkino")]:
+        page=fetch(RAIL+"regiony/moskva/"+line+"/")
+        if "/elektrichki/stantsii/"+slug+"/" in page:
+            links.setdefault(key,set()).add(slug)
         time.sleep(.4)
     return {k:next(iter(v)) for k,v in links.items() if len(v)==1}
 
