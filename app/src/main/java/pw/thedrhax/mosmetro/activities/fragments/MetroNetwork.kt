@@ -70,7 +70,7 @@ class MetroNetwork @JvmOverloads constructor(input: InputStream, private val mos
     @JvmOverloads
     fun route(from: Stop, to: Stop, mode: Mode = Mode.FAST): Route =
         requireNotNull(available(from,to,mode,emptySet()))
-    @JvmOverloads fun available(from: Stop,to: Stop,mode: Mode,blocked: Set<String>,via: Stop? = null): Route? {
+    @JvmOverloads fun available(from: Stop,to: Stop,mode: Mode,blocked: Set<String>,via: Stop? = null,avoidLine:String? = null): Route? {
         if (from.key in blocked || to.key in blocked) return null
         val start = State(from,visited = via == null || from == via)
         val elapsed = mutableMapOf(start to 0)
@@ -91,6 +91,7 @@ class MetroNetwork @JvmOverloads constructor(input: InputStream, private val mos
             }
             for (leg in links.getValue(here.stop)) {
                 if (leg.b.key in blocked) continue
+                if (avoidLine!=null && !leg.transfer && leg.a.line==avoidLine) continue
                 val branch = when {
                     leg.b.key == "4/Киевская" && western(leg.a) -> leg.a.name
                     leg.b.key == "D4/Солнечная" -> leg.a.name
@@ -120,6 +121,21 @@ class MetroNetwork @JvmOverloads constructor(input: InputStream, private val mos
             }
         }
         return null
+    }
+
+    // Cumulative timestamps already include platform waits. Keep transfers separate.
+    data class Segment(val line:String?,val seconds:Int,val stops:Int)
+    fun segments(route:Route):List<Segment> {
+        val parts=mutableListOf<Segment>()
+        for(i in 1 until route.path.size) {
+            val line=route.path[i].line.takeIf { it==route.path[i-1].line }
+            val seconds=route.times[i]-route.times[i-1]
+            val previous=parts.lastOrNull()
+            if(previous!=null && previous.line==line)
+                parts[parts.lastIndex]=Segment(line,previous.seconds+seconds,previous.stops+1)
+            else parts.add(Segment(line,seconds,1))
+        }
+        return parts
     }
 
     private fun western(s: Stop) = s.key == "4/Студенческая" || s.key == "4/Деловой центр"

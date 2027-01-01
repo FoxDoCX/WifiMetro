@@ -26,6 +26,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
     private var from = saved("from")
     private var to = saved("to")
     private var budget = false
+    private var avoidedLine:String?=null
     private var mode = MetroNetwork.Mode.FAST
     private val map = MetroCanvas(p,net,pack) { stationInfo(it) }
     private val ru = resources.configuration.locales[0].language == "ru"
@@ -174,6 +175,53 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         sheet("Обновление данных",body)
     }
 
+    private fun lineDetails(body:LinearLayout,network:MetroNetwork,trip:MetroNetwork.Route,
+                            excluded:String?,find:(String)->MetroNetwork.Route?,change:(String?)->Unit) {
+        val segments=network.segments(trip)
+        body.addView(label(tr("Время по линиям","Time by line"),18,p.accent))
+        for(part in segments) {
+            val line=part.line
+            val stop=trip.path.firstOrNull { it.line==line }
+            val name=if(stop==null) tr("Переход","Transfer") else "$line · ${stop.title}"
+            val row=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
+            row.addView(View(context).apply { background=p.shape(stop?.color ?: p.muted,3) },dp(6),dp(24))
+            row.addView(label(name,14).apply { setPadding(dp(8),dp(7),dp(6),dp(7)) },weight())
+            row.addView(label("${part.seconds/60} "+tr("мин","min")+
+                if(part.seconds%60==0) "" else " ${part.seconds%60} "+tr("с","s"),14))
+            body.addView(row,-1,-2)
+        }
+        body.addView(label(tr("С учётом ожидания. Время ориентировочное.","Estimated, including waiting time."),13,p.muted))
+        if(excluded!=null) {
+            body.addView(button(tr("Вернуть линию ","Restore line ")+excluded,15) { change(null) }
+                .apply { setTextColor(p.accent) },-1,-2)
+        } else {
+            val lines=segments.mapNotNull { it.line }.distinct()
+            if(lines.isNotEmpty()) body.addView(button(tr("Объехать линию…","Avoid a line…"),15) {
+                val list=column()
+                for(line in lines) {
+                    val alternate=find(line)
+                    val title=trip.path.first { it.line==line }.title
+                    val info=if(alternate==null) tr("Объезда нет","No alternative")
+                        else "≈ ${alternate.minutes} "+tr("мин · пересадки","min · transfers")+" ${alternate.changes.size}"
+                    list.addView(button("$line · $title\n$info",15) { if(alternate!=null) change(line) }.apply {
+                        isEnabled=alternate!=null
+                        setTextColor(if(isEnabled) p.accent else p.muted)
+                        setPadding(dp(6),dp(10),dp(6),dp(10))
+                    },-1,-2)
+                }
+                sheet(tr("Без поездки по линии","Avoid a line"),list)
+            }.apply { setTextColor(p.accent) },-1,-2)
+        }
+    }
+
+    private fun routeOptionsButton(action:()->Unit) =
+        button(tr("Варианты маршрута","Route options")+"  ▾",16,action).apply {
+            setTypeface(null,Typeface.BOLD)
+            setTextColor(p.surface)
+            background=p.shape(p.accent,16)
+            setPadding(dp(10),dp(6),dp(10),dp(6))
+        }
+
     private fun showCity(id:String) {
         location.stop()
         regionLocation?.stop()
@@ -195,30 +243,45 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         fun remembered(field:String) = network.stops.find { it.key==prefs.getString("region.$id.$field",null) }
         var origin=remembered("from")
         var destination=remembered("to")
+        var middle=remembered("via")
+        var excluded=prefs.getString("region.$id.avoid",null)
+        var selectedMode=MetroNetwork.Mode.values().firstOrNull {
+            it.name==prefs.getString("region.$id.mode",null)
+        } ?: MetroNetwork.Mode.FAST
         lateinit var diagram: RegionDiagram
         fun refresh() {
             val a=origin
             val b=destination
             prefs.edit().putString("region.$id.from",a?.key).putString("region.$id.to",b?.key).apply()
-            val route=if(a!=null && b!=null) network.route(a,b) else null
+            if(middle==a || middle==b || a==null || b==null) middle=null
+            prefs.edit().putString("region.$id.via",middle?.key)
+                .putString("region.$id.mode",selectedMode.name).apply()
+            val route=if(a!=null && b!=null) {
+                network.available(a,b,selectedMode,emptySet(),middle,excluded) ?: run {
+                    excluded=null
+                    network.available(a,b,selectedMode,emptySet(),middle)
+                }
+            } else null
+            prefs.edit().putString("region.$id.avoid",excluded).apply()
             diagram.fit(route?.path ?: listOfNotNull(a,b))
             footer.removeAllViews()
-            fun pick(start:Boolean) {
+            fun pick(start:Boolean,waypoint:Boolean=false) {
                 val list=column()
                 val query=input(tr("Поиск станции","Find station"),false)
                 val content=column().apply {
                     addView(query,-1,-2)
                     addView(ScrollView(context).apply { addView(list) },LayoutParams(-1,0,1f))
                 }
-                val dialog=menu(if(start) tr("Отправление","From") else tr("Куда едем","To"),
+                val dialog=menu(if(waypoint) tr("Через станцию","Via station") else if(start) tr("Отправление","From") else tr("Куда едем","To"),
                     content,android.R.string.cancel)
                 fun filter() {
                     list.removeAllViews()
-                    val found=network.search(query.text.toString().trim())
+                    val found=network.search(query.text.toString().trim()).filter { !waypoint || (it!=a && it!=b) }
                     if(found.isEmpty()) list.addView(label(tr("Станция не найдена","No stations found"),15))
                     for(s in found) list.addView(button("${s.line}  ·  ${s.name}",15) {
                         dialog.dismiss()
-                        if(start) { origin=s; if(destination==s) destination=null }
+                        if(waypoint) middle=s
+                        else if(start) { origin=s; if(destination==s) destination=null }
                         else { destination=s; if(origin==s) origin=null }
                         refresh()
                     },-1,-2)
@@ -235,8 +298,41 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             }.apply { contentDescription=tr("Поменять местами","Swap") },dp(46),-2)
             fields.addView(button(b?.name ?: tr("Куда едем","To"),14){ pick(false) },weight())
             footer.addView(fields)
-            if(route!=null) {
-                footer.addView(button("≈ ${route.minutes} "+tr("мин","min")+"   ·   "+tr("Пересадки","Transfers")+" ${route.changes.size}  ▴",15){
+            if(route!=null && a!=null && b!=null) {
+                footer.addView(routeOptionsButton {
+                    val options=column()
+                    val paths=mutableSetOf<List<Stop>>()
+                    for(option in MetroNetwork.Mode.values()) {
+                        val trip=network.available(a,b,option,emptySet(),middle,excluded) ?: continue
+                        paths.add(trip.path)
+                        val selected=option==selectedMode
+                        val walk=network.segments(trip).filter { it.line==null }.sumOf { it.seconds }/60
+                        val summary="≈ ${trip.minutes} "+tr("мин · пересадки","min · transfers")+
+                            " ${trip.changes.size} · "+tr("пешком","walking")+" $walk "+tr("мин","min")
+                        options.addView(button((if(selected) "✓  " else "")+modes[option.ordinal]+"\n"+summary,15) {
+                            opened?.dismiss()
+                            selectedMode=option
+                            refresh()
+                        }.apply {
+                            setPadding(dp(6),dp(9),dp(6),dp(9))
+                            if(selected) { background=p.shape(p.selection);setTextColor(p.accent) }
+                        },-1,-2)
+                    }
+                    if(paths.size==1) options.addView(label(tr("Во всех режимах путь совпадает.","All modes follow the same path."),14,p.muted))
+                    options.addView(button(tr("Через станцию…","Via station…")) { pick(false,true) },-1,-2)
+                    middle?.let { stop ->
+                        options.addView(button(tr("Убрать","Remove")+" · ${stop.name}  ×") {
+                            opened?.dismiss();middle=null;refresh()
+                        },-1,-2)
+                    }
+                    options.addView(label(tr("Тариф одинаков для всех вариантов в пределах одной поездки.",
+                        "Same fare for all variants of a single ride."),13,p.muted))
+                    lineDetails(options,network,route,excluded,
+                        { line -> network.available(a,b,selectedMode,emptySet(),middle,line) },
+                        { line -> opened?.dismiss(); excluded=line; refresh() })
+                    sheet(tr("Варианты маршрута","Route options"),options)
+                },-1,-2)
+                footer.addView(button("≈ ${route.minutes} "+tr("мин","min")+"   ·   "+tr("Пересадки","Transfers")+" ${route.changes.size}  ▴"+(middle?.let { "\nЧерез "+it.name } ?: "")+(excluded?.let { " · Без линии "+it } ?: ""),15){
                     val steps=column()
                     route.path.forEachIndexed { i,s ->
                         val prefix=if(i in route.changes) tr("Пересадка → ","Transfer → ") else ""
@@ -250,7 +346,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         }
         header.addView(button("⌖",24) { locate() }.apply { contentDescription="Моё местоположение" },dp(46),-2)
         header.addView(button(tr("Сброс","Reset"),14) {
-            origin=null;destination=null;refresh()
+            origin=null;destination=null;middle=null;excluded=null;selectedMode=MetroNetwork.Mode.FAST;refresh()
         },dp(82),-2)
         diagram=RegionDiagram(p,network,id) { s ->
             if(origin==null && destination!=s) origin=s
@@ -1680,12 +1776,14 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
         val a = from
         val b = to
         val blocked = data.active().map { it.key }.toSet()
+        if(a==null || b==null || (avoidedLine!=null && net.available(a,b,mode,blocked,via,avoidedLine)==null))
+            avoidedLine=null
         fun variants(origin: Stop,dest: Stop) = MetroNetwork.Mode.values().mapNotNull {
-            net.available(origin,dest,it,blocked,via)?.let { trip -> it to trip }
+            net.available(origin,dest,it,blocked,via,avoidedLine)?.let { trip -> it to trip }
         }
         fun cheapest(origin: Stop,dest: Stop) = variants(origin,dest).minWithOrNull(
             compareBy<Pair<MetroNetwork.Mode,MetroNetwork.Route>> { TravelRules.fare(it.second,data.rate()).total }.thenBy { it.second.minutes })
-        val route = if (a == null || b == null) null else if (budget) cheapest(a,b)?.second else net.available(a,b,mode,blocked,via)
+        val route = if (a == null || b == null) null else if (budget) cheapest(a,b)?.second else net.available(a,b,mode,blocked,via,avoidedLine)
         map.path = route?.path ?: if (a!=null && b!=null) emptyList() else listOfNotNull(a,b)
         map.invalidate()
         map.post { if (map.path.isEmpty()) map.overview() else map.animateFit() }
@@ -1755,7 +1853,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
             in 2..4 -> tr("$n пересадки","$n transfers")
             else -> tr("$n пересадок","$n transfers")
         }
-        summary.addView(button(caption+"  ▾",15) {
+        fun openOptions() {
             val options = column()
             options.addView(button("Через станцию…") { searchPlace("via") })
             cheapest(path.first(),path.last())?.second?.let { low ->
@@ -1766,7 +1864,7 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 })
             }
             for (option in MetroNetwork.Mode.values()) {
-                val trip = net.available(path.first(),path.last(),option,data.active().map { it.key }.toSet(),via) ?: continue
+                val trip = net.available(path.first(),path.last(),option,data.active().map { it.key }.toSet(),via,avoidedLine) ?: continue
                 val caption = context.getString(R.string.map_summary,trip.minutes,trip.path.size-1-trip.changes.count {
                     trip.path[it].line != trip.path[it-1].line
                 },trip.changes.size)
@@ -1782,12 +1880,19 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                     if (!budget && option == mode) background = p.shape(p.selection)
                 },-1,-2)
             }
+            lineDetails(options,net,route,avoidedLine,
+                { line -> net.available(path.first(),path.last(),mode,blocked,via,line) },
+                { line -> opened?.dismiss(); avoidedLine=line; budget=false; update() })
             menu(tr("Варианты маршрута","Route options"),ScrollView(context).apply { addView(options) },android.R.string.cancel).show()
-        }.apply { setTextColor(p.muted) },-2,-2)
+        }
+        summary.addView(button(caption+"  ▾",15,::openOptions).apply { setTextColor(p.muted) },-2,-2)
         summary.addView(button("✎",20){ row.visibility=if(row.visibility==GONE) VISIBLE else GONE }.apply {
             contentDescription=tr("Изменить маршрут","Edit route")
         },dp(40),-2)
         card.addView(summary,-1,-2)
+        card.addView(routeOptionsButton(::openOptions).apply {
+            avoidedLine?.let { text="$text · Без линии $it" }
+        },-1,-2)
         if(warning.isNotEmpty()) card.addView(label(warning.trim(),13,p.accent))
         val legRow=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL; isBaselineAligned=false }
         fun badge(s:Stop)=label(s.line,13,if(ColorUtils.calculateContrast(Color.WHITE,s.color)>=4.5) Color.WHITE else Color.BLACK).apply {
@@ -1927,8 +2032,8 @@ internal class MetroPanel(private val p: MetroUi.Palette): LinearLayout(p.c) {
                 ride(route)
             }
         }.apply {
-            background = p.shape(p.accent)
-            setTextColor(p.surface)
+            background = p.shape(p.selection)
+            setTextColor(p.accent)
             setTypeface(null,Typeface.BOLD)
         },-1,-2)
     }

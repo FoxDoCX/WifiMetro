@@ -12,6 +12,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import pw.thedrhax.mosmetro.R
 import pw.thedrhax.mosmetro.services.AutoConnect
+import java.time.LocalDate
+
+internal fun isNewYear(date: LocalDate) =
+    (date.monthValue == 12 && date.dayOfMonth >= 15) ||
+        (date.monthValue == 1 && date.dayOfMonth <= 14)
 
 class NetworkCard(context: Context, attrs: AttributeSet) : LinearLayout(context, attrs),
     SharedPreferences.OnSharedPreferenceChangeListener {
@@ -19,6 +24,7 @@ class NetworkCard(context: Context, attrs: AttributeSet) : LinearLayout(context,
     private val history = pw.thedrhax.util.ConnectionHistory(context)
     private val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
     private var registered = false
+    private var festive = false
     private val updates = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = render()
         override fun onLost(network: Network) = render()
@@ -107,7 +113,16 @@ class NetworkCard(context: Context, attrs: AttributeSet) : LinearLayout(context,
             line(R.string.metro_notifications, androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled())
         ).joinToString("\n")
         findViewById<TextView>(R.id.metro_state).setText(state)
-        findViewById<TextView>(R.id.metro_mode).setText(when {
+        val mode = findViewById<TextView>(R.id.metro_mode)
+        val holiday = isNewYear(LocalDate.now())
+        if (holiday != festive) {
+            festive = holiday
+            mode.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                if (holiday) R.drawable.metro_winter else R.drawable.metro_signal, 0,
+                if (holiday) R.drawable.metro_snow else 0, 0
+            )
+        }
+        mode.setText(when {
             !AutoConnect.isEnabled(context) -> R.string.metro_manual
             AutoConnect.isPersistent(context) -> R.string.metro_service
             else -> R.string.metro_auto

@@ -22,6 +22,7 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
     private var left = 0f
     private var top = 0f
     private var selected = emptyList<Stop>()
+    private var activeEdges = emptySet<Pair<Stop,Stop>>()
     // Real coordinates from https://api.hh.ru/metro. Diagram units are not GPS coordinates.
     private val coordinates = context.assets.open("region-coordinates.tsv").bufferedReader().useLines { rows ->
         rows.filter { it.startsWith(cityId+"\t") }.associate {
@@ -65,6 +66,7 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
     }
     fun fit(path: List<Stop>) {
         selected = path
+        activeEdges=path.zipWithNext().flatMap { (a,b) -> listOf(a to b,b to a) }.toSet()
         this.stops=net.stops.sortedByDescending { when(it) {
             selected.firstOrNull(),selected.lastOrNull() -> 3
             in selected -> 2
@@ -127,7 +129,7 @@ internal class RegionDiagram(private val p: MetroUi.Palette, private val net: Me
             val a=edge.a
             val b=edge.b
             paint.color=if(edge.transfer) p.ink else a.color
-            paint.alpha=min(alpha(a),alpha(b))
+            paint.alpha=if(selected.size<2 || (a to b) in activeEdges) 255 else 60
             paint.strokeWidth=radius*if(edge.transfer) 2f else 1.35f
             canvas.drawLine(x(a),y(a),x(b),y(b),paint)
         }
